@@ -18,8 +18,8 @@ SYSTEM = (pg.K_ESCAPE, pg.K_F4, pg.K_m, pg.K_F1)
 
 
 class Controls:
-    def __init__(self, story):
-        self.story = story
+    def __init__(self, game):
+        self.game = game
         self.keys = self.mapping("keys", DEFAULT)
         self.buttons = self.mapping("buttons", PAD)
         self.devices = {}
@@ -27,13 +27,13 @@ class Controls:
         self.page = ""
         self.cursor = 0
         self.waiting = False
-        self.muted = bool(story.data.get("mute"))
+        self.muted = bool(game.data.get("mute"))
         self.quit = False
         for i in range(pg.joystick.get_count()):
             self.connect(i)
 
     def mapping(self, field, default):
-        values = self.story.data.get(field)
+        values = self.game.data.get(field)
         if (
             isinstance(values, list)
             and len(values) == len(default)
@@ -51,8 +51,8 @@ class Controls:
             pass
 
     def save(self):
-        self.story.data.update(keys=self.keys, buttons=self.buttons, mute=self.muted)
-        self.story.save()
+        self.game.data.update(keys=self.keys, buttons=self.buttons, mute=self.muted)
+        self.game.save()
 
     @property
     def rows(self):
@@ -62,11 +62,12 @@ class Controls:
                 "キー設定",
                 "パッド設定",
                 "音　" + ("OFF" if self.muted else "ON"),
-                "リセット",
+                "やり直す",
+                "名前入力",
                 "終了",
             )
         if self.page == "reset":
-            return ("やめる", "名前からやり直す")
+            return ("やめる", "戦闘をやり直す")
         return (*LABELS, "初期設定に戻す", "戻る")
 
     def open(self, page):
@@ -86,12 +87,15 @@ class Controls:
                         self.muted = not self.muted
                         self.save()
                     elif self.cursor == 5:
+                        self.game.edit_name()
+                        self.open("")
+                    elif self.cursor == 6:
                         self.quit = True
                     else:
                         self.open(("", "keys", "buttons", "", "reset")[self.cursor])
                 elif self.page == "reset":
                     if self.cursor:
-                        self.story.reset()
+                        self.game.reset()
                     self.open("" if self.cursor else "pause")
                 elif self.cursor == len(ACTIONS) + 1:
                     self.open("pause")
@@ -107,11 +111,11 @@ class Controls:
         if action == "menu":
             self.open("pause")
         elif action == "ok":
-            self.story.confirm()
+            self.game.confirm()
         elif action == "back":
-            self.story.back()
+            self.game.back()
         elif action in ACTIONS[:4]:
-            self.story.move(
+            self.game.move(
                 int(action == "right") - int(action == "left"),
                 int(action == "down") - int(action == "up"),
             )

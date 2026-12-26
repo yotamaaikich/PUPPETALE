@@ -2,102 +2,72 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from attacks import DURATION, STEP, Bullet, Wave
+from attacks import DURATION, STEP, Beam, Wave
 from battle import ENEMY_HP, MAX_HP, Battle
-from story import Story
+from game import Game
 
 
-class StoryTest(unittest.TestCase):
+class GameTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "save.json"
 
-    def test_resume_and_reset(self):
-        game = Story(self.path)
-        game.confirm()
+    def test_starts_in_battle_even_with_old_save(self):
+        self.path.write_text('{"slot":{"name":"A","page":3},"visits":5}', encoding="utf8")
+        game = Game(self.path)
+        self.assertEqual(game.mode, "battle")
+        self.assertEqual(game.battle.mode, "menu")
+        self.assertEqual(game.battle.speech, Battle().speech)
+
+    def test_name_and_difficulty(self):
+        game = Game(self.path)
+        game.edit_name()
+        game.name = "ゼロ"
         game.move(0, -1)
         game.move(-1, 0)
         game.confirm()
         game.confirm()
-        for page in range(4):
-            game.back()
-            if page == 1:
-                game.move(1, 0)
-            game.confirm()
-        self.assertEqual(game.battle.kept, [False, True])
-        other = Story(self.path)
-        self.assertEqual(other.mode, "resume")
-        other.confirm()
-        self.assertEqual(other.battle.name, "ア")
-        self.assertEqual(other.battle.kept, game.battle.kept)
-        self.assertNotEqual(other.battle.speech, game.battle.speech)
-        other.reset()
-        restart = Story(self.path)
-        self.assertEqual(restart.mode, "name")
-        self.assertEqual(restart.data["visits"], 2)
-
-    def test_name(self):
-        game = Story(self.path)
-        game.name = "ゼロ"
-        game.kept = [True, True]
-        game.enter_battle()
-        self.assertTrue(game.battle.hard)
+        self.assertTrue(Game(self.path).battle.hard)
+        game.reset(False)
+        self.assertFalse(Game(self.path).battle.hard)
 
     def test_unreadable_save(self):
-        self.path.write_text("{", encoding="utf-8")
-        self.assertEqual(Story(self.path).mode, "name")
+        self.path.write_text("{", encoding="utf8")
+        self.assertEqual(Game(self.path).mode, "battle")
 
 
 class BattleTest(unittest.TestCase):
-    def setUp(self):
-        self.game = Battle("テスト", [True, True])
+    def test_release(self):
+        game = Battle()
+        game.command = 3
+        game.confirm()
+        self.assertEqual(game.mode, "menu")
+        for choice in (1, 0, 2):
+            game.confirm()
+            game.move(choice)
+            game.confirm()
+            self.assertEqual(game.mode, "reply")
+            game.confirm()
+            game.wave.elapsed = DURATION - STEP / 2
+            game.step()
+        self.assertEqual(game.links, 3)
+        game.confirm()
+        self.assertEqual(game.ending, "解放")
 
-    def test_keep(self):
-        g = self.game
-        g.command = 3
-        g.confirm()
-        self.assertEqual(g.mode, "menu")
-        for answer in (1, 0, 2):
-            g.confirm()
-            g.move(answer)
-            g.confirm()
-            self.assertEqual(g.mode, "reply")
-            g.confirm()
-            # 会話のテストなので、回避の最終フレームまで進める
-            g.wave.elapsed = DURATION - STEP / 2
-            g.step()
-        self.assertEqual(g.links, 3)
-        g.confirm()
-        self.assertEqual(g.ending, "集合写真")
-
-    def test_first_miss(self):
-        g = self.game
-        g.command = 0
-        for damage in (0, 15):
-            g.switch("menu")
-            g.confirm()
-            g.time = 0.58
-            g.confirm()
-            self.assertEqual(g.enemy_hp, ENEMY_HP - damage)
-        g.links = 3
-        g.command = 3
-        g.switch("menu")
-        g.confirm()
-        self.assertEqual(g.ending, "二重写し")
-
-    def test_attack_routes(self):
-        for kept, title in (([False, False], "空き容量"), ([False, True], "上書き")):
-            g = Battle("テスト", kept)
-            g.enemy_hp = 1
-            g.dodged = True
-            g.command = 0
-            g.confirm()
-            g.confirm()
-            self.assertEqual(g.ending, title)
+    def test_attack(self):
+        game = Battle()
+        for damage in (0, 15, 30, ENEMY_HP):
+            game.switch("menu")
+            game.command = 0
+            game.confirm()
+            game.time = 0.58
+            game.confirm()
+            self.assertEqual(game.enemy_hp, ENEMY_HP - damage)
+        self.assertEqual(game.ending, "勝利")
 
     def test_heal(self):
-        g = self.game
+        g = Battle()
         g.command = 2
         g.confirm()
         g.confirm()
@@ -112,45 +82,57 @@ class BattleTest(unittest.TestCase):
         self.assertEqual(g.hp, MAX_HP - 1)
 
     def test_retry(self):
-        g = self.game
+        g = Battle()
         g.hp = 2
         for _ in range(3):
             g.confirm()
-        g.wave.bullets.append(Bullet("drop", g.wave.x, g.wave.y, 0, 0, 3))
-        g.step()
-        self.assertEqual(g.ending, "ロード待ち")
+        for _ in range(150):
+            g.step()
+        self.assertEqual(g.ending, "敗北")
         g.confirm()
         self.assertEqual(g.mode, "retry")
 
 
-class WaveTest(unittest.TestCase):
+class BeamTest(unittest.TestCase):
+    def test_timing(self):
+        beam = Beam(-10, 10, 50, 10, 12, 0.6)
+        self.assertFalse(beam.hits(50, 10))
+        beam.age = 0.6
+        self.assertTrue(beam.hits(50, 10))
+        beam.age = 0.9
+        self.assertFalse(beam.hits(50, 10))
+
+    def test_perpendicular_distance(self):
+        beam = Beam(-10, -10, 45, 45, 10, 0.5, age=0.55)
+        self.assertTrue(beam.hits(50, 59))
+        self.assertFalse(beam.hits(50, 60))
+        beam = Beam(100, -10, 100, 30, 10, 0.5, age=0.55)
+        self.assertTrue(beam.hits(106, 70))
+        self.assertFalse(beam.hits(107, 70))
+
     def test_cooldown(self):
-        w = Wave(0)
-        w.bullets.append(Bullet("drop", w.x, w.y, 0, 0, 3))
-        self.assertTrue(w.step(0, 0))
-        self.assertFalse(any(w.step(0, 0) for _ in range(90)))
-        self.assertTrue(any(w.step(0, 0) for _ in range(10)))
+        wave = Wave(0)
+        wave.beams.append(Beam(-10, wave.y, 100, wave.y, 10, 0, hold=1.2))
+        self.assertTrue(wave.step(0, 0))
+        self.assertFalse(any(wave.step(0, 0) for _ in range(90)))
+        self.assertTrue(any(wave.step(0, 0) for _ in range(10)))
 
     def test_rewind(self):
         w = Wave(2)
-        for _ in range(330):
-            w.step(1, 0)
-        last = w.path[-1]
-        count = len(w.path)
-        for _ in range(38):
-            w.step(-1, 0)
-        self.assertLess(len(w.path), count)
-        self.assertTrue(any(abs(b.x - last[0]) < 1 for b in w.bullets if b.kind == "spark"))
+        for i in range(5):
+            w.x += 10
+            w.rewind(i)
+        points = list(w.path)
+        for i, target in enumerate(reversed(points)):
+            w.rewind(i + 5)
+            self.assertEqual((w.beams[-1].x, w.beams[-1].y), target)
+        self.assertEqual(w.path, [])
 
-    def test_beam(self):
-        w = Wave(3)
-        w.echo(0)
+    def test_aim_is_fixed(self):
+        w = Wave(0)
+        w.snipe(0)
         x = w.beams[0].x
-        for _ in range(50):
-            w.step(1, 0)
+        for _ in range(60):
+            self.assertFalse(w.step(1, 0))
         self.assertNotEqual(w.x, x)
         self.assertEqual(w.beams[0].x, x)
-        self.assertFalse(w.beams[0].active)
-        for _ in range(55):
-            w.step(0, 0)
-        self.assertTrue(w.beams[0].active)

@@ -6,8 +6,8 @@ import pygame as pg
 
 from attacks import STEP
 from controls import Controls
+from game import Game, save_path
 from screen import SIZE, Screen
-from story import Story, save_path
 
 ASSETS = Path(__file__).with_name("assets")
 
@@ -27,6 +27,8 @@ class Audio:
             ("hurt", 160, 32, 0.15),
             ("lose", 200, 35, 0.65),
             ("voice", 250, 180, 0.029),
+            ("charge", 220, 890, 0.18),
+            ("beam", 1150, 50, 0.22),
         ):
             # 短い矩形波を徐々に減衰させる
             samples = array("h")
@@ -35,7 +37,7 @@ class Audio:
             count = int(rate * length)
             for i in range(count):
                 phase += (freq + (end - freq) * i / count) / rate
-                level = 600 if name == "voice" else 1900
+                level = 600 if name in ("voice", "charge") else 1400 if name == "beam" else 1900
                 value = int(level * (1 - i / count)) * (1 if sin(tau * phase) > 0 else -1)
                 samples.extend([value] * channels)
             self.effects[name] = pg.mixer.Sound(buffer=samples)
@@ -58,15 +60,15 @@ class Audio:
 def main():
     pg.mixer.pre_init(44100, -16, 2, 512)
     pg.init()
-    pg.display.set_caption("上書きのあとで")
+    pg.display.set_caption("糸遣い")
     sw, sh = pg.display.get_desktop_sizes()[0]
     scale = max(1, min(4, int(sw * 0.95 / SIZE[0]), int((sh - 90) / SIZE[1])))
     window = pg.display.set_mode((SIZE[0] * scale, SIZE[1] * scale), pg.RESIZABLE)
     screen = Screen(ASSETS)
     pg.display.set_icon(pg.image.load(ASSETS / "icon.png"))
     audio = Audio()
-    story = Story(save_path())
-    controls = Controls(story)
+    game = Game(save_path())
+    controls = Controls(game)
     clock = pg.time.Clock()
     elapsed = pending = exit_time = 0
     fullscreen = False
@@ -85,7 +87,7 @@ def main():
                 fullscreen = not fullscreen
             else:
                 controls.event(event)
-        if controls.quit or story.mode == "quit":
+        if controls.quit or game.mode == "quit":
             break
         if audio.muted != controls.muted:
             audio.toggle()
@@ -97,12 +99,12 @@ def main():
             elapsed += dt
             pending += dt
             while pending >= STEP:
-                story.step(dx, dy, slow)
+                game.step(dx, dy, slow)
                 pending -= STEP
-            audio.play(story.sounds)
-            if story.battle:
-                audio.play(story.battle.sounds)
-        surface = screen.render(story, controls, elapsed, exit_time)
+            audio.play(game.sounds)
+            if game.battle:
+                audio.play(game.battle.sounds)
+        surface = screen.render(game, controls, elapsed, exit_time)
         target = surface.get_rect().fit(window.get_rect())
         window.fill("black")
         window.blit(pg.transform.scale(surface, target.size), target)

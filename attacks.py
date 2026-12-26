@@ -1,45 +1,42 @@
-"""弾幕のパターン。座標はすべて回避枠の左上が原点。"""
+"""ビームの発射と当たり判定。回避枠の左上を原点とする。"""
 
 from dataclasses import dataclass
-from math import cos, hypot, pi, sin
+from math import hypot
 
 WIDTH, HEIGHT = 202, 96
 DURATION = 5.6
 STEP = 1 / 120
-PATTERNS = ("雨", "刃の波", "巻き戻し", "残像", "反射", "放射")
-
-
-@dataclass
-class Bullet:
-    kind: str
-    x: float
-    y: float
-    vx: float
-    vy: float
-    radius: float
-    age: float = 0
-
-    def move(self):
-        self.age += STEP
-        self.x += self.vx * STEP
-        self.y += self.vy * STEP
-        if self.kind == "blade":
-            self.y += 32 * cos(self.age * 7) * STEP
-        if self.kind == "ball" and (
-            (self.y < 6 and self.vy < 0) or (self.y > HEIGHT - 6 and self.vy > 0)
-        ):
-            self.vy *= -1
+PATTERNS = ("狙撃", "挟み撃ち", "巻き戻し", "十字砲火", "縦列", "交差")
 
 
 @dataclass
 class Beam:
+    sx: float
+    sy: float
     x: float
+    y: float
     width: float
+    warning: float
+    hold: float = 0.26
     age: float = 0
+
+    def __post_init__(self):
+        length = hypot(self.x - self.sx, self.y - self.sy)
+        self.dx = (self.x - self.sx) / length
+        self.dy = (self.y - self.sy) / length
 
     @property
     def active(self):
-        return self.age >= 0.85
+        return self.warning <= self.age < self.warning + self.hold
+
+    @property
+    def finished(self):
+        return self.age >= self.warning + self.hold + 0.12
+
+    def hits(self, x, y):
+        # ビームの向きに直交する単位ベクトルに射影して、中心線までの距離を求める
+        distance = abs((x - self.sx) * self.dy - (y - self.sy) * self.dx)
+        return self.active and distance < self.width / 2 + 2
 
 
 class Wave:
@@ -47,73 +44,69 @@ class Wave:
         self.pattern = (turn + (2 if hard else 0)) % len(PATTERNS)
         self.hard = hard
         self.x, self.y = WIDTH / 2, HEIGHT / 2
-        self.bullets = []
         self.beams = []
         self.elapsed = self.cooldown = 0
-        self.next_spawn = 0.32
+        self.next_spawn = 0.25
         self.index = 0
         self.trail = []
         self.path = []
+        self.sounds = []
+
+    def aim(self, sx, sy, x, y, width=13, delay=0.68):
+        # 予告線を出した瞬間に狙いを固定する
+        if self.hard:
+            width += 2
+            delay *= 0.78
+        if self.elapsed + delay + 0.10 <= DURATION:
+            self.beams.append(Beam(sx, sy, x, y, width, delay))
+
+    def snipe(self, i):
+        side = -10 if i % 2 == 0 else WIDTH + 10
+        self.aim(side, (13, 79, 77, 18)[i % 4], self.x, self.y, 15)
+        if i in (2, 4, 6):
+            self.aim(WIDTH - side, HEIGHT / 2, self.x, self.y, 12)
+        return 0.93
+
+    def rows(self, i):
+        gap = (1, 2, 1, 0, 1, 2)[i % 6]
+        for row in range(3):
+            if row != gap:
+                y = row * 32 + 16
+                self.aim(-10 if (row + i) % 2 else WIDTH + 10, y, 101, y, 22)
+        if i % 2:
+            self.aim(self.x, -9, self.x, 48, 12)
+        return 0.94
 
     def rewind(self, i):
-        # 最初の半分で座標を記録し、後半は逆順にたどって弾を撃つ
-        if self.elapsed < DURATION / 2:
+        # 先に通った位置を順に保存し、後半に逆順で狙う
+        if i < 5:
             self.path.append((self.x, self.y))
-            if i % 3 == 0:
-                self.bullets.append(Bullet("drop", self.x, -6, 0, 58, 3))
+            if i % 2 == 0:
+                self.aim(-10 if i % 4 == 0 else WIDTH + 10, self.y, self.x, self.y, 10, 0.55)
         elif self.path:
             x, y = self.path.pop()
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                self.bullets.append(Bullet("spark", x, y, dx * 45, dy * 45, 3))
-        return 0.26
+            self.aim(-10 if i % 2 else WIDTH + 10, 11 if i % 3 else 85, x, y, 12, 0.50)
+        return 0.52 if i < 5 else 0.49
 
-    def rain(self, i):
-        # 一列ごとに必ず広い通り道を一つ残す
-        gap = (2, 4, 6, 3, 1, 4, 5, 2, 3)[i % 9]
-        for lane in range(9):
-            if lane == gap or (not self.hard and lane == gap + 1):
-                continue
-            self.bullets.append(Bullet("drop", 10 + lane * 22 + 8 * (i % 2), -6, 0, 62, 3))
-        return 0.58
+    def cross(self, i):
+        self.aim(self.x, -10, self.x, self.y, 16)
+        self.aim(-10 if i % 2 else WIDTH + 10, self.y, self.x, self.y, 14)
+        return 0.9
 
-    def blades(self, i):
-        right = (i // 2) % 2 == 0
-        for row in range(5):
-            if row in (i * 3 % 5, (i * 3 + 1) % 5):
-                continue
-            offset = 8 + (row % 2) * 11
-            x = -offset if right else WIDTH + offset
-            self.bullets.append(Bullet("blade", x, row * 19 + 9, 94 if right else -94, 0, 4))
-        return 0.79
+    def columns(self, i):
+        for j in range(3):
+            x = 25 + (i % 2) * 26 + 55 * j
+            self.aim(x, -10, x, 60, 18, 0.63)
+        return 0.8
 
-    def echo(self, i):
-        # 光の柱の予告は発生時の位置に固定。プレイヤーを追いかけない
-        self.beams.append(Beam(self.x, 30 if self.hard else 24))
-        if i % 2 == 0:
-            for x in (14, 56, 101, 146, 188):
-                self.bullets.append(Bullet("drop", x, -6, 0, 54, 3))
-        return 0.95
-
-    def orbs(self, i):
-        x = -6 if i % 2 else WIDTH + 6
-        y = (14, 78, 33, 19, 56)[i % 5]
-        self.bullets.append(Bullet("ball", x, y, 66 if x < 0 else -66, 57 if i % 3 else -57, 5))
-        return 0.53
-
-    def burst(self, i):
-        # 扇の中央は発射時のプレイヤーを狙う
-        x, y = (22, 180, 101, 53, 157)[i % 5], -9
-        length = hypot(self.x - x, self.y - y)
-        dx, dy = (self.x - x) / length, (self.y - y) / length
-        for n in range(-2, 3):
-            a = n * pi / 8
-            vx = dx * cos(a) - dy * sin(a)
-            vy = dy * cos(a) + dx * sin(a)
-            self.bullets.append(Bullet("spark", x, y, vx * 65, vy * 65, 3))
-        return 0.65
+    def diagonal(self, i):
+        cx = (101, 66, 138, 87)[i % 4]
+        for side in (-10, WIDTH + 10):
+            self.aim(side, 8, cx, 48, 13)
+            self.aim(side, 88, cx, 48, 13)
+        return 1.05
 
     def step(self, dx, dy, slow=False):
-        """1/120 秒ぶん進め、今回ダメージを受けたかを返す。"""
         self.elapsed += STEP
         self.cooldown = max(0, self.cooldown - STEP)
         speed = (55 if slow else 116) * STEP / max(1, hypot(dx, dy))
@@ -123,23 +116,23 @@ class Wave:
         self.y = min(HEIGHT - 4, max(4, self.y + dy * speed))
 
         if self.elapsed >= self.next_spawn:
-            spawn = (self.rain, self.blades, self.rewind, self.echo, self.orbs, self.burst)[self.pattern]
-            delay = spawn(self.index)
-            self.next_spawn += delay * (0.78 if self.hard else 1)
+            count = len(self.beams)
+            spawn = (self.snipe, self.rows, self.rewind, self.cross, self.columns, self.diagonal)
+            delay = spawn[self.pattern](self.index)
+            if len(self.beams) > count:
+                self.sounds.append("charge")
+            self.next_spawn += delay * (0.86 if self.hard and self.pattern != 2 else 1)
             self.index += 1
 
-        for b in self.bullets:
-            b.move()
-        self.bullets = [b for b in self.bullets if -25 < b.x < WIDTH + 25 and -25 < b.y < HEIGHT + 25]
-        for line in self.beams:
-            line.age += STEP
-        self.beams = [line for line in self.beams if line.age < 1.11]
-        if self.cooldown:
-            return False
-
-        # 星の中心の半径 2 px だけを当たり判定に使う
-        hit = any(hypot(b.x - self.x, b.y - self.y) < 2 + b.radius for b in self.bullets)
-        hit |= any(line.active and abs(line.x - self.x) < line.width / 2 + 2 for line in self.beams)
-        if hit:
+        fired = False
+        for beam in self.beams:
+            beam.age += STEP
+            if beam.age - STEP < beam.warning <= beam.age:
+                fired = True
+        if fired:
+            self.sounds.append("beam")
+        self.beams = [beam for beam in self.beams if not beam.finished]
+        if not self.cooldown and any(b.hits(self.x, self.y) for b in self.beams):
             self.cooldown = 0.82
-        return hit
+            return True
+        return False
