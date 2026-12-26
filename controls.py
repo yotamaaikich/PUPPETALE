@@ -1,0 +1,171 @@
+"""キーボードとゲームパッドの操作を同じ入力に変換する。"""
+
+import pygame as pg
+
+ACTIONS = ("up", "down", "left", "right", "ok", "back", "menu")
+LABELS = ("上", "下", "左", "右", "決定", "戻る", "メニュー")
+DEFAULT = [pg.K_UP, pg.K_DOWN, pg.K_LEFT, pg.K_RIGHT, pg.K_z, pg.K_x, pg.K_c]
+PAD = [11, 12, 13, 14, 0, 1, 7]
+ALTERNATE = {
+    pg.K_RETURN: "ok",
+    pg.K_BACKSPACE: "back",
+    pg.K_LSHIFT: "back",
+    pg.K_RSHIFT: "back",
+    pg.K_LCTRL: "menu",
+    pg.K_RCTRL: "menu",
+}
+SYSTEM = (pg.K_ESCAPE, pg.K_F4, pg.K_m, pg.K_F1)
+
+
+class Controls:
+    def __init__(self, story):
+        self.story = story
+        self.keys = self.mapping("keys", DEFAULT)
+        self.buttons = self.mapping("buttons", PAD)
+        self.devices = {}
+        self.axes = (0, 0)
+        self.page = ""
+        self.cursor = 0
+        self.waiting = False
+        self.muted = bool(story.data.get("mute"))
+        self.quit = False
+        for i in range(pg.joystick.get_count()):
+            self.connect(i)
+
+    def mapping(self, field, default):
+        values = self.story.data.get(field)
+        if (
+            isinstance(values, list)
+            and len(values) == len(default)
+            and all(type(i) == int and i >= 0 for i in values)
+            and len(set(values)) == len(values)
+        ):
+            return values.copy()
+        return default.copy()
+
+    def connect(self, i):
+        try:
+            pad = pg.joystick.Joystick(i)
+            self.devices[pad.get_instance_id()] = pad
+        except pg.error:
+            pass
+
+    def save(self):
+        self.story.data.update(keys=self.keys, buttons=self.buttons, mute=self.muted)
+        self.story.save()
+
+    @property
+    def rows(self):
+        if self.page == "pause":
+            return (
+                "戻る",
+                "キー設定",
+                "パッド設定",
+                "音　" + ("OFF" if self.muted else "ON"),
+                "リセット",
+                "終了",
+            )
+        if self.page == "reset":
+            return ("やめる", "名前からやり直す")
+        return (*LABELS, "初期設定に戻す", "戻る")
+
+    def open(self, page):
+        self.page = page
+        self.cursor = 0
+        self.waiting = False
+
+    def act(self, action):
+        if self.page:
+            if action in ("menu", "back"):
+                self.open("" if self.page == "pause" else "pause")
+            elif action in ("up", "down"):
+                self.cursor = (self.cursor + (1 if action == "down" else -1)) % len(self.rows)
+            elif action == "ok":
+                if self.page == "pause":
+                    if self.cursor == 3:
+                        self.muted = not self.muted
+                        self.save()
+                    elif self.cursor == 5:
+                        self.quit = True
+                    else:
+                        self.open(("", "keys", "buttons", "", "reset")[self.cursor])
+                elif self.page == "reset":
+                    if self.cursor:
+                        self.story.reset()
+                    self.open("" if self.cursor else "pause")
+                elif self.cursor == len(ACTIONS) + 1:
+                    self.open("pause")
+                elif self.cursor == len(ACTIONS):
+                    if self.page == "keys":
+                        self.keys = DEFAULT.copy()
+                    else:
+                        self.buttons = PAD.copy()
+                    self.save()
+                else:
+                    self.waiting = True
+            return
+        if action == "menu":
+            self.open("pause")
+        elif action == "ok":
+            self.story.confirm()
+        elif action == "back":
+            self.story.back()
+        elif action in ACTIONS[:4]:
+            self.story.move(
+                int(action == "right") - int(action == "left"),
+                int(action == "down") - int(action == "up"),
+            )
+
+    def assign(self, values, code):
+        if code in values:
+            values[values.index(code)] = values[self.cursor]
+        values[self.cursor] = code
+        self.save()
+        self.waiting = False
+
+    def event(self, e):
+        if e.type == pg.JOYDEVICEADDED:
+            self.connect(e.device_index)
+        elif e.type == pg.JOYDEVICEREMOVED:
+            self.devices.pop(e.instance_id, None)
+        elif e.type == pg.WINDOWFOCUSLOST:
+            self.open("pause")
+        elif e.type == pg.KEYDOWN:
+            if e.key == pg.K_ESCAPE:
+                self.waiting = False
+            elif self.waiting:
+                if self.page == "keys" and e.key not in SYSTEM and e.key not in ALTERNATE:
+                    self.assign(self.keys, e.key)
+            elif e.key == pg.K_F1:
+                self.open("pause")
+            elif e.key == pg.K_m:
+                self.muted = not self.muted
+                self.save()
+            elif e.key in ALTERNATE:
+                self.act(ALTERNATE[e.key])
+            elif e.key in self.keys:
+                self.act(ACTIONS[self.keys.index(e.key)])
+        elif e.type == pg.JOYBUTTONDOWN:
+            if self.waiting and self.page == "buttons":
+                self.assign(self.buttons, e.button)
+            elif not self.waiting and e.button in self.buttons:
+                self.act(ACTIONS[self.buttons.index(e.button)])
+
+    def movement(self):
+        held = pg.key.get_pressed()
+        dirs = [held[key] for key in self.keys[:4]]
+        ax, ay = 0, 0
+        for pad in self.devices.values():
+            if pad.get_numhats():
+                x, y = pad.get_hat(0)
+                ax, ay = x, -y
+            if pad.get_numaxes() >= 2 and not (ax or ay):
+                ax, ay = [int(pad.get_axis(i) > 0.5) - int(pad.get_axis(i) < -0.5) for i in range(2)]
+            for i, b in enumerate(self.buttons[:4]):
+                if 0 <= b < pad.get_numbuttons() and pad.get_button(b):
+                    dirs[i] = True
+        if not self.waiting and (ax, ay) != self.axes and (ax or ay):
+            self.act("left" if ax < 0 else "right" if ax > 0 else "up" if ay < 0 else "down")
+        self.axes = (ax, ay)
+        slow = held[pg.K_LSHIFT] or held[pg.K_RSHIFT] or held[self.keys[5]]
+        return ax or dirs[3] - dirs[2], ay or dirs[1] - dirs[0], slow
