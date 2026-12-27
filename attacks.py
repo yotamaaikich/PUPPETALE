@@ -1,12 +1,13 @@
 """ビームの発射と当たり判定。回避枠の左上を原点とする。"""
 
 from dataclasses import dataclass
-from math import hypot
+from math import cos, hypot, pi, sin
 
-WIDTH, HEIGHT = 202, 96
+WIDTH = HEIGHT = 144
+CENTER = WIDTH / 2
 DURATION = 5.6
 STEP = 1 / 120
-PATTERNS = ("狙撃", "挟み撃ち", "巻き戻し", "十字砲火", "縦列", "交差")
+PATTERNS = ("先制", "交差", "巻き戻し", "糸車", "青い糸", "大口径")
 
 
 @dataclass
@@ -17,8 +18,10 @@ class Beam:
     y: float
     width: float
     warning: float
-    hold: float = 0.26
+    hold: float = 0.24
     age: float = 0
+    spin: float = 0
+    sweep: int = 0
 
     def __post_init__(self):
         length = hypot(self.x - self.sx, self.y - self.sy)
@@ -33,106 +36,151 @@ class Beam:
     def finished(self):
         return self.age >= self.warning + self.hold + 0.12
 
-    def hits(self, x, y):
-        # ビームの向きに直交する単位ベクトルに射影して、中心線までの距離を求める
+    @property
+    def radius(self):
+        # 撃ち終わりに細くなる部分も、絵と当たり判定で同じ幅を使う。
+        remaining = self.warning + self.hold - self.age
+        return self.width / 2 * min(1, max(0, remaining / 0.075))
+
+    def advance(self):
+        self.age += STEP
+        if not self.active:
+            return
+        progress = (self.age - self.warning) / self.hold
+        if self.spin:
+            # 後半ほど速く回す。砲口を正方形の外周に沿って動かす。
+            angle = -self.spin * progress * (0.65 + 0.35 * progress)
+            self.dx, self.dy = cos(angle), sin(angle)
+            reach = (CENTER + 7) / max(abs(self.dx), abs(self.dy))
+            self.sx = CENTER - reach * self.dx
+            self.sy = CENTER - reach * self.dy
+        elif self.sweep:
+            self.sx = self.x = 5 + (WIDTH - 10) * (progress if self.sweep > 0 else 1 - progress)
+
+    def hits(self, x, y, moving=True):
+        if not self.active or (self.sweep and not moving):
+            return False
         distance = abs((x - self.sx) * self.dy - (y - self.sy) * self.dx)
-        return self.active and distance < self.width / 2 + 2
+        return distance < self.radius + 2
 
 
 class Wave:
     def __init__(self, turn, hard=False):
-        self.pattern = (turn + (2 if hard else 0)) % len(PATTERNS)
+        self.pattern = turn % len(PATTERNS)
         self.hard = hard
-        self.x, self.y = WIDTH / 2, HEIGHT / 2
+        self.x = self.y = CENTER
         self.beams = []
-        self.elapsed = self.cooldown = 0
-        self.next_spawn = 0.25
+        self.elapsed = 0
+        self.contact = 0
+        self.next_spawn = 0.35 if turn == 0 else 0.22
         self.index = 0
         self.trail = []
         self.path = []
         self.sounds = []
 
-    def aim(self, sx, sy, x, y, width=13, delay=0.68):
-        # 予告線を出した瞬間に狙いを固定する
+    def aim(self, sx, sy, x, y, width=13, delay=0.55, hold=0.24, *, spin=0, sweep=0):
         if self.hard:
             width += 2
-            delay *= 0.78
-        if self.elapsed + delay + 0.10 <= DURATION:
-            self.beams.append(Beam(sx, sy, x, y, width, delay))
+            delay *= 0.80
+        if self.elapsed + delay + 0.12 <= DURATION:
+            self.beams.append(Beam(sx, sy, x, y, width, delay, hold, spin=spin, sweep=sweep))
 
-    def snipe(self, i):
-        side = -10 if i % 2 == 0 else WIDTH + 10
-        self.aim(side, (13, 79, 77, 18)[i % 4], self.x, self.y, 15)
-        if i in (2, 4, 6):
-            self.aim(WIDTH - side, HEIGHT / 2, self.x, self.y, 12)
-        return 0.93
+    def axis(self, side, width, delay, hold=0.24):
+        # 予告を出した瞬間の位置を狙う。発射後は追尾しない。
+        if side % 2:
+            source = (self.x, -7 if side == 1 else HEIGHT + 7)
+        else:
+            source = (-7 if side == 0 else WIDTH + 7, self.y)
+        self.aim(*source, self.x, self.y, width, delay, hold)
 
-    def rows(self, i):
-        gap = (1, 2, 1, 0, 1, 2)[i % 6]
-        for row in range(3):
-            if row != gap:
-                y = row * 32 + 16
-                self.aim(-10 if (row + i) % 2 else WIDTH + 10, y, 101, y, 22)
-        if i % 2:
-            self.aim(self.x, -9, self.x, 48, 12)
-        return 0.94
+    def opening(self, i):
+        if i < 4:
+            self.axis((0, 1, 3, 2)[i], 16, 0.82 if i == 0 else 0.50)
+            return 1.05 if i == 0 else 0.63
+        if i == 4:
+            self.cross(0)
+            return 1.18
+        self.axis(2, 24, 0.60)
+        self.axis(3, 24, 0.60)
+        return DURATION
+
+    def cross(self, i):
+        # 十字は四隅、斜めは辺の中央が安全。四方の砲口が同時に開く。
+        if i == 2:
+            return self.thread(0)
+        for side in (-7, WIDTH + 7):
+            if i % 2:
+                self.aim(side, -7, CENTER, CENTER, 30, 0.62, 0.28)
+                self.aim(side, HEIGHT + 7, CENTER, CENTER, 30, 0.62, 0.28)
+            else:
+                self.aim(side, CENTER, CENTER, CENTER, 38, 0.62, 0.28)
+                self.aim(CENTER, side, CENTER, CENTER, 38, 0.62, 0.28)
+        return 0.96
 
     def rewind(self, i):
-        # 先に通った位置を順に保存し、後半に逆順で狙う
+        # 赤い点を最後に通った位置から順に撃つ。
         if i < 5:
             self.path.append((self.x, self.y))
             if i % 2 == 0:
-                self.aim(-10 if i % 4 == 0 else WIDTH + 10, self.y, self.x, self.y, 10, 0.55)
-        elif self.path:
+                self.axis((i // 2 + 1) % 4, 12, 0.50)
+            return 0.52
+        if self.path:
             x, y = self.path.pop()
-            self.aim(-10 if i % 2 else WIDTH + 10, 11 if i % 3 else 85, x, y, 12, 0.50)
-        return 0.52 if i < 5 else 0.49
+            self.aim(-7 if i % 2 else WIDTH + 7, 10 if i % 3 else HEIGHT - 10, x, y, 13, 0.46)
+        return 0.48
 
-    def cross(self, i):
-        self.aim(self.x, -10, self.x, self.y, 16)
-        self.aim(-10 if i % 2 else WIDTH + 10, self.y, self.x, self.y, 14)
-        return 0.9
+    def wheel(self, i):
+        # 最初に横一線を予告し、時計と逆向きに回す。
+        self.aim(-7, CENTER, CENTER, CENTER, 13, 0.92, 4.24, spin=pi * (3.7 if self.hard else 3))
+        return DURATION
 
-    def columns(self, i):
-        for j in range(3):
-            x = 25 + (i % 2) * 26 + 55 * j
-            self.aim(x, -10, x, 60, 18, 0.63)
-        return 0.8
+    def thread(self, i):
+        if i % 2 == 0:
+            sign = 1 if i % 4 == 0 else -1
+            x = 5 if sign == 1 else WIDTH - 5
+            self.aim(x, -7, x, CENTER, 11, 0.46, 0.95, sweep=sign)
+            return 1.52
+        self.axis(0 if i % 4 == 1 else 2, 19, 0.55)
+        return 0.97
 
-    def diagonal(self, i):
-        cx = (101, 66, 138, 87)[i % 4]
-        for side in (-10, WIDTH + 10):
-            self.aim(side, 8, cx, 48, 13)
-            self.aim(side, 88, cx, 48, 13)
-        return 1.05
+    def heavy(self, i):
+        self.axis((1, 0, 2, 3)[i % 4], 38, 0.72, 0.39)
+        if i % 2:
+            self.axis((i + 2) % 4, 19, 0.72, 0.39)
+        return 1.17
 
     def step(self, dx, dy, slow=False):
         self.elapsed += STEP
-        self.cooldown = max(0, self.cooldown - STEP)
-        speed = (55 if slow else 116) * STEP / max(1, hypot(dx, dy))
+        speed = (54 if slow else 133) * STEP / max(1, hypot(dx, dy))
+        old = self.x, self.y
         if round(self.elapsed / STEP) % 4 == 0:
-            self.trail = [(self.x, self.y)] + self.trail[:4]
+            self.trail = [old] + self.trail[:4]
         self.x = min(WIDTH - 4, max(4, self.x + dx * speed))
         self.y = min(HEIGHT - 4, max(4, self.y + dy * speed))
 
         if self.elapsed >= self.next_spawn:
             count = len(self.beams)
-            spawn = (self.snipe, self.rows, self.rewind, self.cross, self.columns, self.diagonal)
+            spawn = (self.opening, self.cross, self.rewind, self.wheel, self.thread, self.heavy)
             delay = spawn[self.pattern](self.index)
             if len(self.beams) > count:
                 self.sounds.append("charge")
-            self.next_spawn += delay * (0.86 if self.hard and self.pattern != 2 else 1)
+            faster = self.hard and (self.pattern == 5 or (self.pattern == 1 and self.index != 2))
+            self.next_spawn += delay * (0.88 if faster else 1)
             self.index += 1
 
         fired = False
         for beam in self.beams:
-            beam.age += STEP
+            beam.advance()
             if beam.age - STEP < beam.warning <= beam.age:
                 fired = True
         if fired:
             self.sounds.append("beam")
         self.beams = [beam for beam in self.beams if not beam.finished]
-        if not self.cooldown and any(b.hits(self.x, self.y) for b in self.beams):
-            self.cooldown = 0.82
-            return True
-        return False
+
+        # 接触中だけ連続で削る。交差点に重なっても一度に二重には引かない。
+        moving = old != (self.x, self.y)
+        if not any(b.hits(self.x, self.y, moving) for b in self.beams):
+            self.contact = 0
+            return False
+        self.contact += 1
+        return (self.contact - 1) % (10 if self.hard else 15) == 0

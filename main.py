@@ -27,8 +27,8 @@ class Audio:
             ("hit", 300, 43, 0.23),
             ("hurt", 160, 32, 0.15),
             ("lose", 200, 35, 0.65),
-            ("charge", 220, 890, 0.18),
-            ("beam", 1150, 50, 0.22),
+            ("charge", 170, 1050, 0.27),
+            ("beam", 710, 52, 0.31),
         ):
             # 短い矩形波を徐々に減衰させる
             samples = array("h")
@@ -38,7 +38,10 @@ class Audio:
             for i in range(count):
                 phase += (freq + (end - freq) * i / count) / rate
                 level = 600 if name == "charge" else 1400 if name == "beam" else 1900
-                value = int(level * (1 - i / count)) * (1 if sin(tau * phase) > 0 else -1)
+                tone = 1 if sin(tau * phase) > 0 else -1
+                if name == "beam":
+                    tone = sin(tau * phase) + 0.65 * sin(tau * phase * 0.49)
+                value = int(level * (1 - i / count) * tone)
                 samples.extend([value] * channels)
             self.effects[name] = pg.mixer.Sound(buffer=samples)
         pg.mixer.music.load(ASSETS / "loop.ogg")

@@ -18,6 +18,8 @@ YELLOW = "#ffff00"
 BLUE = "#285aff"
 RED = "#ff2828"
 HP_LOST = "#cc0000"
+THREAD = "#36eaff"
+PURPLE = "#cc42ff"
 
 ICONS = (
     (
@@ -133,8 +135,11 @@ class Screen:
         frame = int(t * 9) % 16
         row = 12 if g.ending == "解放" else face + 4 * min(g.links, 2)
         sprite = self.puppet.subsurface(frame * 128, row * 122, 128, 122)
-        self.canvas.blit(sprite, (center - 64, 2))
-        if getattr(self, "player", ""):
+        if g.mode == "dodge":
+            self.canvas.blit(sprite, (-15, 57))
+        else:
+            self.canvas.blit(sprite, (center - 64, 2))
+        if g.mode != "dodge" and getattr(self, "player", ""):
             self.text(self.player, 20, 107, GRAY)
         if hit and g.time < 0.23:
             pg.draw.line(self.canvas, WHITE, (177, 109), (220, 53), 2)
@@ -150,7 +155,8 @@ class Screen:
     def status(self, g, y):
         self.text("HP", 21, y)
         self.box(46, y + 3, 100, 10, HP_LOST, 0)
-        self.box(46, y + 3, 100 * g.hp // MAX_HP, 10, YELLOW, 0)
+        self.box(46, y + 3, 100 * g.hp // MAX_HP, 10, PURPLE, 0)
+        self.box(46, y + 3, 100 * (g.hp - g.pending) // MAX_HP, 10, YELLOW, 0)
         self.text(f"{g.hp:02} / {MAX_HP}", 155, y, RED if g.hp <= 6 else WHITE)
         self.text("解除", 280, y)
         for i in range(3):
@@ -197,7 +203,7 @@ class Screen:
         self.box(18, 130, 364, 62)
         if g.mode == "end":
             self.text(g.ending, 200, 140, YELLOW if g.hp else RED, True)
-            turns = g.turn + int(g.command != 3)
+            turns = g.turn + int(g.ending == "敗北")
             self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 162, WHITE, True)
             self.options(g, 209)
             return
@@ -237,47 +243,43 @@ class Screen:
         self.commands(g)
 
     def beam(self, b, x, y):
-        # 発射口を原点として、ビームに沿った向きと垂直な向きで座標を指定
+        # 発射方向とその垂線を基準に光線と砲口を描く。
         def point(along, across):
             return (
                 round(x + b.sx + b.dx * along - b.dy * across),
                 round(y + b.sy + b.dy * along + b.dx * across),
             )
 
+        color = THREAD if b.sweep else WHITE
         if b.active:
-            half = b.width / 2
-            points = [point(0, -half), point(250, -half), point(250, half), point(0, half)]
-            pg.draw.polygon(self.canvas, WHITE, points)
+            r = b.radius
+            self.canvas.set_clip((x - 7, y - 7, WIDTH + 14, HEIGHT + 14))
+            pg.draw.polygon(
+                self.canvas, color, [point(0, -r), point(230, -r), point(230, r), point(0, r)]
+            )
+            self.canvas.set_clip(None)
         elif b.age < b.warning:
-            # 予告中はダメージなし
-            pg.draw.line(self.canvas, RED, point(0, 0), point(250, 0), 1)
-            if b.warning - b.age < 0.25:
-                for d in (-1, 1):
-                    a = d * b.width / 2
-                    for pos in range(0, 245, 10):
-                        pg.draw.line(self.canvas, "#990000", point(pos, a), point(pos + 4, a))
+            self.canvas.set_clip((x, y, WIDTH, HEIGHT))
+            for i in range(0, 230, 8):
+                pg.draw.line(
+                    self.canvas, THREAD if b.sweep else RED, point(i, 0), point(i + 4, 0)
+                )
+            if b.warning - b.age < 0.19:
+                for sign in (-1, 1):
+                    a = sign * b.width / 2
+                    for pos in range(0, 230, 10):
+                        pg.draw.line(self.canvas, THREAD if b.sweep else "#a30000",
+                                     point(pos, a), point(pos + 3, a))
+            self.canvas.set_clip(None)
 
     def muzzle(self, b, x, y):
-        # 木片を開いてビームを発射。発射直後に反動で少し後退する
+        # 糸巻きの上下が開き、中心から発射。撃った瞬間だけ後ろに下がる。
         charge = min(1, b.age / b.warning)
-        slide = 12 * max(0, 1 - b.age / 0.16) ** 2
-        slide += 6 * max(0, 1 - (b.age - b.warning) / 0.13) if b.active else 0
-        slide += max(0, b.age - b.warning - b.hold) * 90
-        aperture = 3 + charge * 3
-        if b.active:
-            aperture = b.width / 2
-
-        # 人形の足元から撃つときは、枠のすぐ上に短い発射口を置く。
-        if b.sy < 0:
-            left = round(x + b.sx)
-            gap = round(aperture)
-            for side in (-1, 1):
-                self.box(left + side * (gap + 2) - 2, y - 11, 4, 8, WHITE, 0)
-            if b.active:
-                self.box(left - gap, y - 10, 2 * gap + 1, 10, WHITE, 0)
-            elif b.age < b.warning:
-                self.box(left - 1, y - 10, 3, 6, RED, 0)
-            return
+        recoil = 4 * max(0, 1 - (b.age - b.warning) / 0.14) if b.active else 0
+        slide = 5 * max(0, 1 - b.age / 0.17) ** 2 + recoil
+        slide += 40 * max(0, b.age - b.warning - b.hold)
+        gap = min(11, b.radius) if b.active else 1 + 4 * charge
+        ink = THREAD if b.sweep else WHITE
 
         def point(a, h):
             return (
@@ -285,45 +287,52 @@ class Screen:
                 round(y + b.sy + (a - slide) * b.dy + h * b.dx),
             )
 
-        def plank(a, end, lo, hi):
-            pg.draw.polygon(
-                self.canvas, WHITE, [point(a, lo), point(end, lo), point(end, hi), point(a, hi)]
-            )
+        def shape(vertices, color):
+            pg.draw.polygon(self.canvas, color, [point(a, h) for a, h in vertices])
 
-        plank(-21, -17, -6, 6)
-        for side in (-1, 1):
-            plank(-14, 0, side * aperture, side * (aperture + 4))
         if b.active:
-            # 枠の外でも砲口から光が途切れないようにする
-            length = slide + 10 / max(abs(b.dx), 0.1)
-            plank(-7, length, -aperture, aperture)
-            self.star(*point(-5, 0), round(aperture + 4), WHITE)
-        elif b.age < b.warning:
-            pg.draw.line(self.canvas, RED, point(-7, 0), point(slide + 13, 0))
-            self.star(*point(-7, 0), round(2 + charge * 3), RED)
+            shape([(-11, 0), (0, -b.radius), (6, -b.radius), (6, b.radius), (0, b.radius)], ink)
+        for sign in (-1, 1):
+            jaw = [(-18, 4), (-10, gap + 4), (2, gap + 6), (-3, gap + 1), (-11, gap)]
+            shape([(a, sign * h) for a, h in jaw], ink)
+        shape([(-23, 0), (-14, -9), (-4, 0), (-14, 9)], ink)
+        shape([(-19, 0), (-14, -5), (-8, 0), (-14, 5)], BLACK)
+        if b.age < b.warning or b.active:
+            eye = ink if b.active else THREAD if b.sweep else RED
+            self.star(*point(-14, 0), 3 if b.active else round(1 + 2 * charge), eye)
+        if not b.active and 0.65 < charge < 1:
+            pg.draw.line(self.canvas, ink, point(-5, 0), point(6, 0))
+
+    @staticmethod
+    def dodge_hint(wave):
+        if any(beam.sweep for beam in wave.beams):
+            return "水色の糸は止まって回避"
+        return (
+            "赤い線から離れる", "十字は四隅　斜めは辺の中央", "赤い点を逆順に攻撃",
+            "反時計回りに移動", "水色の糸は止まって回避", "赤い線から離れる",
+        )[wave.pattern]
 
     def dodge(self, g):
         wave = g.wave
-        x, y = (SIZE[0] - WIDTH) // 2, 132
-        self.box(x - 3, y - 3, WIDTH + 6, HEIGHT + 6, RED if wave.cooldown > 0.62 else WHITE, 2)
-        for b in wave.beams:
-            self.muzzle(b, x, y)
-        self.canvas.set_clip((x - 1, y - 1, WIDTH + 2, HEIGHT + 2))
-        for sx, sy in wave.path:
-            self.box(x + round(sx) - 1, y + round(sy) - 1, 3, 3, RED, 0)
+        x, y = (SIZE[0] - WIDTH) // 2 + 6, 47
+        self.box(x - 3, y - 3, WIDTH + 6, HEIGHT + 6, RED if wave.contact else WHITE, 2)
         for b in sorted(wave.beams, key=lambda beam: beam.active):
             self.beam(b, x, y)
+        for b in wave.beams:
+            self.muzzle(b, x, y)
+        self.canvas.set_clip((x, y, WIDTH, HEIGHT))
+        for sx, sy in wave.path:
+            self.box(x + round(sx) - 1, y + round(sy) - 1, 3, 3, RED, 0)
         for i, (tx, ty) in enumerate(wave.trail):
             self.star(round(x + tx), round(y + ty), 3 - i // 2, (10, 36 - i * 7, 160 - i * 32))
         px, py = round(x + wave.x), round(y + wave.y)
-        self.star(px, py, 8, BLACK)
-        self.star(px, py, 6, RED if wave.cooldown and int(wave.elapsed * 15) % 2 else BLUE)
+        self.star(px, py, 9, BLACK)
+        self.star(px, py, 6, RED if wave.contact else BLUE)
         self.box(px - 1, py - 1, 3, 3, WHITE, 0)
         self.canvas.set_clip(None)
-        self.box(x - 3, y + HEIGHT + 5, round((WIDTH + 6) * (1 - wave.elapsed / DURATION)), 2, WHITE, 0)
-        self.text(PATTERNS[wave.pattern], 58, 63, GRAY, True)
-        self.text(f"{DURATION - wave.elapsed:.1f} s", 342, 63, GRAY, True)
-        self.status(g, 241)
+        self.text(PATTERNS[wave.pattern], 352, 98, WHITE, True)
+        self.text(f"{max(0, DURATION - wave.elapsed):.1f} s", 352, 122, GRAY, True)
+        self.status(g, 239)
 
     def choices(self, labels, position, y):
         for i, label in enumerate(labels):
@@ -404,14 +413,12 @@ class Screen:
         self.portrait(g, t)
         if g.mode == "dodge":
             self.dodge(g)
-            help_text = f"移動キーで回避   Shift  低速   {menu} 休止"
-            if g.wave.pattern == 2:
-                help_text = "赤い点を逆順に攻撃"
+            help_text = self.dodge_hint(g.wave)
         else:
             self.panel(g)
             help_text = f"左右 選択   {ok} 決定   {back} 戻る   {menu} 設定"
             if g.mode == "result":
-                help_text = f"{ok} 回避開始    赤い線から離れる"
+                help_text = f"{ok} 回避開始    {self.dodge_hint(g.wave)}"
             elif g.mode == "end":
                 help_text = f"左右 選択    {ok} 決定"
         self.text(help_text, 200, 261, GRAY, True)

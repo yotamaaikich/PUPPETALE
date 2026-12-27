@@ -24,7 +24,7 @@ class GameTest(unittest.TestCase):
         for _ in range(15):
             game.step(0, 0, False)
         self.assertEqual(game.mode, "battle")
-        self.assertEqual(game.battle.mode, "menu")
+        self.assertEqual(game.battle.mode, "dodge")
         self.assertEqual(game.battle.hp, MAX_HP)
         self.assertEqual(game.battle.links, 0)
 
@@ -35,7 +35,7 @@ class GameTest(unittest.TestCase):
             self.assertEqual(game.opening_time, start)
             game.confirm()
         self.assertEqual(game.mode, "battle")
-        self.assertEqual(game.battle.mode, "menu")
+        self.assertEqual(game.battle.mode, "dodge")
 
     def test_first_wave_loss_repeats_opening(self):
         game = Game(self.path)
@@ -45,7 +45,7 @@ class GameTest(unittest.TestCase):
         game.confirm()
         self.assertEqual(game.mode, "opening")
         self.assertEqual(game.opening, OPENINGS[0])
-        self.assertEqual(game.battle.mode, "menu")
+        self.assertEqual(game.battle.mode, "dodge")
 
     def test_defeat_changes_opening(self):
         game = Game(self.path)
@@ -88,8 +88,24 @@ class GameTest(unittest.TestCase):
 
 
 class BattleTest(unittest.TestCase):
-    def test_release(self):
+    def after_opening(self):
         game = Battle()
+        self.assertEqual(game.mode, "dodge")
+        game.wave.elapsed = DURATION - STEP / 2
+        game.step()
+        self.assertEqual(game.turn, 1)
+        self.assertEqual(game.mode, "menu")
+        return game
+
+    def test_confirm_cannot_skip_first_wave(self):
+        game = Battle()
+        game.confirm()
+        game.back()
+        self.assertEqual(game.mode, "dodge")
+        self.assertEqual(game.wave.pattern, 0)
+
+    def test_release(self):
+        game = self.after_opening()
         game.command = 3
         game.confirm()
         self.assertEqual(game.mode, "menu")
@@ -106,7 +122,7 @@ class BattleTest(unittest.TestCase):
         self.assertEqual(game.ending, "解放")
 
     def test_wrong_knot(self):
-        game = Battle()
+        game = self.after_opening()
         game.confirm()
         self.assertEqual(game.mode, "untie")
         game.confirm()
@@ -116,7 +132,7 @@ class BattleTest(unittest.TestCase):
         self.assertEqual(game.mode, "dodge")
 
     def test_attack(self):
-        game = Battle()
+        game = self.after_opening()
         for damage in (0, 15, 30, ENEMY_HP):
             game.switch("menu")
             game.command = 0
@@ -127,7 +143,7 @@ class BattleTest(unittest.TestCase):
         self.assertEqual(game.ending, "勝利")
 
     def test_heal(self):
-        g = Battle()
+        g = self.after_opening()
         g.command = 2
         g.confirm()
         g.confirm()
@@ -146,7 +162,7 @@ class BattleTest(unittest.TestCase):
         g.hp = 2
         for _ in range(3):
             g.confirm()
-        for _ in range(150):
+        for _ in range(180):
             g.step()
         self.assertEqual(g.ending, "敗北")
         g.confirm()
@@ -170,12 +186,46 @@ class BeamTest(unittest.TestCase):
         self.assertTrue(beam.hits(106, 70))
         self.assertFalse(beam.hits(107, 70))
 
-    def test_cooldown(self):
-        wave = Wave(0)
-        wave.beams.append(Beam(-10, wave.y, 100, wave.y, 10, 0, hold=1.2))
-        self.assertTrue(wave.step(0, 0))
-        self.assertFalse(any(wave.step(0, 0) for _ in range(90)))
-        self.assertTrue(any(wave.step(0, 0) for _ in range(10)))
+    def test_sustained_damage(self):
+        g = Battle()
+        g.wave.beams.append(Beam(-7, 72, 72, 72, 10, 0, hold=0.3))
+        for _ in range(17):
+            g.step()
+        self.assertEqual((g.hp, g.pending), (19, 1))
+        for _ in range(50):
+            g.step(0, -1)
+        self.assertEqual((g.hp, g.pending), (18, 0))
+        self.assertEqual(g.wave.contact, 0)
+
+    def test_cross_gaps(self):
+        for i in (0, 1):
+            w = Wave(1)
+            w.cross(i)
+            for b in w.beams:
+                b.age = b.warning
+            self.assertEqual(any(b.hits(30, 30) for b in w.beams), bool(i))
+            self.assertEqual(any(b.hits(72, 30) for b in w.beams), not i)
+
+    def test_thread(self):
+        w = Wave(4)
+        w.thread(0)
+        b = w.beams[0]
+        b.age = b.warning + b.hold / 2
+        b.advance()
+        self.assertFalse(b.hits(72, 72, moving=False))
+        self.assertTrue(b.hits(72, 72, moving=True))
+
+    def test_wheel(self):
+        w = Wave(3)
+        w.wheel(0)
+        b = w.beams[0]
+        b.age = b.warning
+        self.assertTrue(b.hits(120, 72))
+        for _ in range(60):
+            b.advance()
+        self.assertTrue(b.hits(72, 72))
+        self.assertFalse(b.hits(120, 72))
+        self.assertLess(b.dy, 0)
 
     def test_rewind(self):
         w = Wave(2)
@@ -190,7 +240,7 @@ class BeamTest(unittest.TestCase):
 
     def test_aim_is_fixed(self):
         w = Wave(0)
-        w.snipe(0)
+        w.opening(0)
         x = w.beams[0].x
         for _ in range(60):
             self.assertFalse(w.step(1, 0))

@@ -24,11 +24,13 @@ class Battle:
         self.enemy_hp = ENEMY_HP
         self.items = [1, 1]
         self.links = self.turn = 0
-        self.mode = "menu"
+        self.mode = "dodge"
         self.command = 1
         self.cursor = 0
         self.time = 0
-        self.wave = None
+        self.wave = Wave(0, hard)
+        self.pending = 0
+        self.drain_time = 0
         self.damage = 0
         self.dodged = False
         self.ending = ""
@@ -78,6 +80,8 @@ class Battle:
 
     def finish(self, result, face):
         self.ending = result
+        self.hp -= self.pending
+        self.pending = 0
         self.face = face
         self.switch("end")
         self.sounds.append("lose" if self.hp == 0 else "chime")
@@ -152,15 +156,27 @@ class Battle:
 
     def step(self, dx=0, dy=0, slow=False):
         self.time += STEP
+        if self.pending and self.mode != "end":
+            self.drain_time += STEP
+            if self.drain_time >= 0.38:
+                self.pending -= 1
+                self.hp -= 1
+                self.drain_time = 0
         if self.mode != "dodge":
             return
         hit = self.wave.step(dx, dy, slow)
         self.sounds.extend(self.wave.sounds)
         self.wave.sounds.clear()
         if hit:
-            self.hp = max(0, self.hp - (3 if self.hard else 2))
-            self.sounds.append("hurt")
-            if self.hp == 0:
+            if self.wave.contact == 1:
+                self.hp -= 1
+                self.sounds.append("hurt")
+            else:
+                if not self.pending:
+                    self.drain_time = 0
+                self.pending += 1
+            if self.hp <= self.pending:
+                self.hp = self.pending = 0
                 self.finish("敗北", 1)
                 return
         if self.wave.elapsed >= DURATION:
