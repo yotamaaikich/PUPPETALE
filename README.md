@@ -4,8 +4,6 @@
 
 [Windows版をダウンロード](https://github.com/yotamaaikich/after-save/releases/latest/download/AfterSave.exe)
 
-![人形の糸をほどいてビームをよける様子](docs/battle.gif)
-
 ## 遊び方
 
 矢印キーでコマンドを選び、Zで決定、Xで戻ります。Cで一時停止とキー設定ができます。
@@ -16,7 +14,7 @@
 
 相手のターンは矢印キーで青い星を動かして、ビームをよけます。赤い線が白く光る前に線から離れてください。Shiftを押しながら動くと速度が落ちます。
 
-ビームは6種類あります。通常モードの3ターン目に出てくる[「巻き戻し」](attacks.py#L80-L89)では、星が通った場所に赤い点が5つ残ります。最後に付いた点から順にビームが飛んできます。
+ビームは6種類あります。通常モードの3ターン目に出てくる「巻き戻し」では、星が通った場所に赤い点が5つ残ります。最後に付いた点から順にビームが飛んできます。
 
 ## Pythonで動かす場合
 
@@ -29,4 +27,4 @@ python main.py
 
 Windows、Python 3.12、pygame-ce 2.5.9で動作確認しました。
 
-フォントは [DotGothic16](https://fonts.google.com/specimen/DotGothic16)（[ライセンス](assets/OFL.txt)）、BGMはOpenAI Soundで作成した曲を使っています。
+フォントはDotGothic16、BGMはOpenAI Soundで作成したものを使用しています。
