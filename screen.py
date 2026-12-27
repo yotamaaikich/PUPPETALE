@@ -11,11 +11,13 @@ from game import KANA, SPECIAL
 SIZE = (400, 280)
 BLACK = "#000000"
 WHITE = "#ffffff"
-GRAY = "#a7a6b4"
-DARK = "#545466"
-GOLD = "#ffdb59"
-CYAN = "#76f7ff"
-RED = "#ff5b67"
+GRAY = "#aaaaaa"
+DARK = "#555555"
+ORANGE = "#ff8028"
+YELLOW = "#ffff00"
+BLUE = "#285aff"
+RED = "#ff2828"
+HP_LOST = "#cc0000"
 
 ICONS = (
     (
@@ -99,18 +101,19 @@ class Screen:
 
     def star(self, x, y, radius, color):
         r = radius
+        inner = max(1, r // 3)
         pg.draw.polygon(
             self.canvas,
             color,
             [
                 (x, y - r),
-                (x + 1, y - 1),
+                (x + inner, y - inner),
                 (x + r, y),
-                (x + 1, y + 1),
+                (x + inner, y + inner),
                 (x, y + r),
-                (x - 1, y + 1),
+                (x - inner, y + inner),
                 (x - r, y),
-                (x - 1, y - 1),
+                (x - inner, y - inner),
             ],
         )
 
@@ -153,10 +156,7 @@ class Screen:
         frame = int(t * 9) % 16
         row = 12 if g.ending == "解放" else face + 4 * min(g.links, 2)
         sprite = self.puppet.subsurface(frame * 128, row * 122, 128, 122)
-        if g.mode == "dodge":
-            self.canvas.blit(pg.transform.scale(sprite, (96, 92)), (center - 48, 0))
-        else:
-            self.canvas.blit(sprite, (center - 64, 2))
+        self.canvas.blit(sprite, (center - 64, 2))
         if getattr(self, "player", ""):
             self.text(self.player, 20, 107, GRAY)
         if speech:
@@ -174,17 +174,16 @@ class Screen:
 
     def status(self, g, y):
         self.text("HP", 21, y)
-        self.box(45, y + 3, 102, 10, DARK, 0)
-        color = GOLD if g.hp > 6 else RED
-        self.box(46, y + 4, 100 * g.hp // MAX_HP, 8, color, 0)
-        self.text(f"{g.hp:02} / {MAX_HP}", 155, y)
+        self.box(46, y + 3, 100, 10, HP_LOST, 0)
+        self.box(46, y + 3, 100 * g.hp // MAX_HP, 10, YELLOW, 0)
+        self.text(f"{g.hp:02} / {MAX_HP}", 155, y, RED if g.hp <= 6 else WHITE)
         self.text("解除", 280, y)
         for i in range(3):
             x = 326 + i * 22
             lit = i < g.links
             pg.draw.polygon(
                 self.canvas,
-                CYAN if lit else GRAY,
+                YELLOW if lit else WHITE,
                 [(x, y + 1), (x + 6, y + 8), (x, y + 15), (x - 6, y + 8)],
                 0 if lit else 2,
             )
@@ -193,17 +192,21 @@ class Screen:
         for i, label in enumerate(COMMANDS):
             x, y = 18 + i * 94, 222
             on = i == g.command
-            ink = CYAN if i == 3 and g.links == 3 else WHITE
+            ink = YELLOW if on else ORANGE
+            self.box(x, y, 82, 31, ink, 2)
             if on:
-                self.box(x, y, 82, 31, CYAN if i == 3 and g.links == 3 else GOLD, 0)
-                ink = BLACK
+                self.star(x + 19, y + 15, 7, BLUE)
             else:
-                self.box(x, y, 82, 31, ink, 2)
-            for row, pattern in enumerate(ICONS[i]):
-                for col, pixel in enumerate(pattern):
-                    if pixel == "#":
-                        self.canvas.set_at((x + 13 + col, y + 9 + row), ink)
-            self.text(label, x + 35, y + 8, ink)
+                for row, pattern in enumerate(ICONS[i]):
+                    for col, pixel in enumerate(pattern):
+                        if pixel == "#":
+                            self.canvas.set_at((x + 13 + col, y + 9 + row), ink)
+            if i == 3 and g.links == 3:
+                ink = YELLOW
+            for n, letter in enumerate(label):
+                left = x + 34 + n * 18
+                self.text(letter, left, y + 8, ink)
+                self.text(letter, left + 1, y + 8, ink)
 
     def options(self, g, y):
         stride = 354 / len(g.options)
@@ -211,14 +214,14 @@ class Screen:
             x = round(23 + (i + 0.5) * stride)
             color = WHITE
             if i == g.cursor:
-                color = GOLD
-                self.star(x - self.font.size(label)[0] // 2 - 10, y + 8, 5, color)
+                color = YELLOW
+                self.star(x - self.font.size(label)[0] // 2 - 10, y + 8, 6, BLUE)
             self.text(label, x, y, color, True)
 
     def panel(self, g, t):
         self.box(18, 130, 364, 62)
         if g.mode == "end":
-            self.text(g.ending, 200, 140, CYAN if g.hp else RED, True)
+            self.text(g.ending, 200, 140, YELLOW if g.hp else RED, True)
             self.text(g.message, 200, 162, WHITE, True)
             self.options(g, 226)
             turn_count = g.turn + int(g.command != 3)
@@ -237,17 +240,17 @@ class Screen:
             self.options(g, 165)
         elif g.mode == "aim":
             self.text(f"中央に合わせて {self.keys[0]} で止める", 200, 138, WHITE, True)
-            for half_width, color in ((155, DARK), (102, GRAY), (46, WHITE), (13, GOLD)):
+            for half_width, color in ((155, DARK), (102, GRAY), (46, WHITE), (13, YELLOW)):
                 self.box(200 - half_width, 165, half_width * 2, 14, color, 0)
             self.box(199, 165, 2, 14, BLACK, 0)
             marker = round(45 + g.marker * 310)
             self.box(marker - 3, 159, 7, 26, BLACK, 0)
-            self.box(marker - 1, 159, 3, 26, CYAN, 0)
+            self.box(marker - 1, 159, 3, 26, BLUE, 0)
         else:
-            self.star(35, 149, 5, GOLD)
+            self.star(35, 149, 5, WHITE)
             self.text(g.message, 48, 141)
             if g.mode == "reply" and t % 1 < 0.7:
-                pg.draw.polygon(self.canvas, GOLD, [(359, 177), (369, 177), (364, 182)])
+                pg.draw.polygon(self.canvas, YELLOW, [(359, 177), (369, 177), (364, 182)])
         self.status(g, 199)
         self.commands(g)
 
@@ -259,13 +262,10 @@ class Screen:
                 round(y + b.sy + b.dy * along + b.dx * across),
             )
 
-        def strip(start, end, half, color):
-            points = [point(start, -half), point(end, -half), point(end, half), point(start, half)]
-            pg.draw.polygon(self.canvas, color, points)
-
         if b.active:
-            strip(0, 250, b.width / 2, CYAN)
-            strip(0, 250, b.width / 2 - 2, WHITE)
+            half = b.width / 2
+            points = [point(0, -half), point(250, -half), point(250, half), point(0, half)]
+            pg.draw.polygon(self.canvas, WHITE, points)
         elif b.age < b.warning:
             # 予告中はダメージなし
             pg.draw.line(self.canvas, RED, point(0, 0), point(250, 0), 1)
@@ -273,7 +273,7 @@ class Screen:
                 for d in (-1, 1):
                     a = d * b.width / 2
                     for pos in range(0, 245, 10):
-                        pg.draw.line(self.canvas, "#863243", point(pos, a), point(pos + 4, a))
+                        pg.draw.line(self.canvas, "#990000", point(pos, a), point(pos + 4, a))
 
     def muzzle(self, b, x, y):
         # 木片を開いてビームを発射。発射直後に反動で少し後退する
@@ -284,6 +284,18 @@ class Screen:
         aperture = 3 + charge * 3
         if b.active:
             aperture = b.width / 2
+
+        # 人形の足元から撃つときは、枠のすぐ上に短い発射口を置く。
+        if b.sy < 0:
+            left = round(x + b.sx)
+            gap = round(aperture)
+            for side in (-1, 1):
+                self.box(left + side * (gap + 2) - 2, y - 11, 4, 8, WHITE, 0)
+            if b.active:
+                self.box(left - gap, y - 10, 2 * gap + 1, 10, WHITE, 0)
+            elif b.age < b.warning:
+                self.box(left - 1, y - 10, 3, 6, RED, 0)
+            return
 
         def point(a, h):
             return (
@@ -301,19 +313,9 @@ class Screen:
             plank(-14, 0, side * aperture, side * (aperture + 4))
         if b.active:
             # 枠の外でも砲口から光が途切れないようにする
-            length = slide + 10 / max(abs(b.dx) if b.sy >= 0 else abs(b.dy), 0.1)
-
-            def bridge(half, color):
-                pg.draw.polygon(
-                    self.canvas,
-                    color,
-                    [point(-7, -half), point(length, -half), point(length, half), point(-7, half)],
-                )
-
-            bridge(aperture, CYAN)
-            bridge(aperture - 2, WHITE)
-            self.star(*point(-5, 0), round(aperture + 4), CYAN)
-            self.star(*point(-5, 0), round(aperture + 1), WHITE)
+            length = slide + 10 / max(abs(b.dx), 0.1)
+            plank(-7, length, -aperture, aperture)
+            self.star(*point(-5, 0), round(aperture + 4), WHITE)
         elif b.age < b.warning:
             pg.draw.line(self.canvas, RED, point(-7, 0), point(slide + 13, 0))
             self.star(*point(-7, 0), round(2 + charge * 3), RED)
@@ -330,13 +332,13 @@ class Screen:
         for b in sorted(wave.beams, key=lambda beam: beam.active):
             self.beam(b, x, y)
         for i, (tx, ty) in enumerate(wave.trail):
-            self.star(round(x + tx), round(y + ty), 3 - i // 2, (145 - i * 25, 101 - i * 18, 23))
+            self.star(round(x + tx), round(y + ty), 3 - i // 2, (10, 36 - i * 7, 160 - i * 32))
         px, py = round(x + wave.x), round(y + wave.y)
         self.star(px, py, 8, BLACK)
-        self.star(px, py, 6, RED if wave.cooldown and int(wave.elapsed * 15) % 2 else GOLD)
+        self.star(px, py, 6, RED if wave.cooldown and int(wave.elapsed * 15) % 2 else BLUE)
         self.box(px - 1, py - 1, 3, 3, WHITE, 0)
         self.canvas.set_clip(None)
-        self.box(x - 3, y + HEIGHT + 5, round((WIDTH + 6) * (1 - wave.elapsed / DURATION)), 2, CYAN, 0)
+        self.box(x - 3, y + HEIGHT + 5, round((WIDTH + 6) * (1 - wave.elapsed / DURATION)), 2, WHITE, 0)
         self.text(PATTERNS[wave.pattern], 58, 63, GRAY, True)
         self.text(f"{DURATION - wave.elapsed:.1f} s", 342, 63, GRAY, True)
         self.status(g, 241)
@@ -345,20 +347,20 @@ class Screen:
         for i, label in enumerate(labels):
             x = 115 + 170 * i
             if position == i:
-                self.star(x - self.font.size(label)[0] // 2 - 11, y + 8, 5, GOLD)
-            self.text(label, x, y, GOLD if position == i else WHITE, True)
+                self.star(x - self.font.size(label)[0] // 2 - 11, y + 8, 6, BLUE)
+            self.text(label, x, y, YELLOW if position == i else WHITE, True)
 
     def intro(self, game):
         ok, back, menu = self.keys
         if game.mode == "name":
             self.text("プレイヤーの名前", 200, 8, WHITE, True)
-            self.text(game.name or "＿", 200, 33, GOLD, True)
+            self.text(game.name or "＿", 200, 33, YELLOW, True)
             for row, line in enumerate(game.grid):
                 for col, letter in enumerate(line):
                     on = (game.row, game.col) == (row, col)
                     x, y = 56 + col * 32, 61 + row * 20
                     if on:
-                        self.box(x - 10, y - 2, 20, 20, GOLD, 0)
+                        self.box(x - 10, y - 2, 20, 20, YELLOW, 0)
                     self.text(letter, x, y, BLACK if on else WHITE, True)
             row = len(game.grid)
             for i, label in enumerate(("英数" if game.grid == KANA else "カナ", "一字消す", "決定")):
@@ -366,12 +368,12 @@ class Screen:
                     label,
                     86 + i * 114,
                     65 + row * 20,
-                    GOLD if game.row == row and game.col == i else WHITE,
+                    YELLOW if game.row == row and game.col == i else WHITE,
                     True,
                 )
             self.text(f"上で決定欄へ   {ok} 選択   {back} 削除   {menu} 設定", 200, 255, GRAY, True)
         elif game.mode == "check":
-            self.text(game.name, 200, 71, GOLD, True)
+            self.text(game.name, 200, 71, YELLOW, True)
             self.text(SPECIAL.get(game.name, "この名前で 戦闘を始めますか？"), 200, 118, WHITE, True)
             self.choices(("はい", "いいえ"), game.cursor, 181)
 
@@ -382,9 +384,9 @@ class Screen:
             "buttons": "パッド設定",
             "reset": "戦闘をやり直しますか？",
         }
-        self.text(name[ctrl.page], 200, 13, GOLD, True)
+        self.text(name[ctrl.page], 200, 13, YELLOW, True)
         for i, label in enumerate(ctrl.rows):
-            color = GOLD if ctrl.cursor == i else WHITE
+            color = YELLOW if ctrl.cursor == i else WHITE
             y = 42 + 22 * i
             if ctrl.page in ("keys", "buttons") and i < 7:
                 self.text(label, 96, y, color)
@@ -434,5 +436,5 @@ class Screen:
         if exit_time:
             self.box(0, 251, 400, 29, BLACK, 0)
             self.text("終了します", 200, 254, WHITE, True)
-            self.box(0, 275, int(400 * exit_time), 3, GOLD, 0)
+            self.box(0, 275, int(400 * exit_time), 3, YELLOW, 0)
         return self.canvas
