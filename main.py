@@ -68,13 +68,34 @@ class Audio:
         sounds.clear()
 
 
+def use_game_keys():
+    # 名前も画面上の文字を選ぶので、日本語入力の変換はゲーム内では不要。
+    pg.key.stop_text_input()
+    if pg.display.get_driver() == "windows":
+        import ctypes
+
+        # 他のアプリやWindows全体の入力モードは変更しない。
+        hwnd = pg.display.get_wm_info().get("window")
+        if hwnd:
+            associate = ctypes.windll.imm32.ImmAssociateContext
+            associate.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+            associate.restype = ctypes.c_void_p
+            associate(hwnd, None)
+
+
+def set_window(size, flags):
+    window = pg.display.set_mode(size, flags)
+    use_game_keys()
+    return window
+
+
 def main():
     pg.mixer.pre_init(44100, -16, 2, 512)
     pg.init()
     pg.display.set_caption("PUPPETALE")
     sw, sh = pg.display.get_desktop_sizes()[0]
     scale = max(1, min(4, int(sw * 0.95 / SIZE[0]), int((sh - 90) / SIZE[1])))
-    window = pg.display.set_mode((SIZE[0] * scale, SIZE[1] * scale), pg.RESIZABLE)
+    window = set_window((SIZE[0] * scale, SIZE[1] * scale), pg.RESIZABLE)
     screen = Screen(ASSETS)
     pg.display.set_icon(pg.image.load(ASSETS / "icon.png"))
     audio = Audio()
@@ -91,11 +112,13 @@ def main():
                 controls.quit = True
             elif event.type == pg.KEYDOWN and event.key == pg.K_F4:
                 if fullscreen:
-                    window = pg.display.set_mode(saved_size, pg.RESIZABLE)
+                    window = set_window(saved_size, pg.RESIZABLE)
                 else:
                     saved_size = window.get_size()
-                    window = pg.display.set_mode((sw, sh), pg.FULLSCREEN)
+                    window = set_window((sw, sh), pg.FULLSCREEN)
                 fullscreen = not fullscreen
+            elif event.type == pg.WINDOWFOCUSGAINED:
+                use_game_keys()
             else:
                 controls.event(event)
         if controls.quit or game.mode == "quit":

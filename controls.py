@@ -8,6 +8,7 @@ DEFAULT = [pg.K_UP, pg.K_DOWN, pg.K_LEFT, pg.K_RIGHT, pg.K_z, pg.K_x, pg.K_c]
 PAD = [11, 12, 13, 14, 0, 1, 7]
 ALTERNATE = {
     pg.K_RETURN: "ok",
+    pg.K_KP_ENTER: "ok",
     pg.K_BACKSPACE: "back",
     pg.K_LSHIFT: "back",
     pg.K_RSHIFT: "back",
@@ -15,6 +16,7 @@ ALTERNATE = {
     pg.K_RCTRL: "menu",
 }
 SYSTEM = (pg.K_ESCAPE, pg.K_F4, pg.K_m, pg.K_F1)
+LETTER_KEYS = {pg.KSCAN_Z: pg.K_z, pg.KSCAN_X: pg.K_x, pg.KSCAN_C: pg.K_c}
 
 
 class Controls:
@@ -135,20 +137,25 @@ class Controls:
         elif e.type == pg.WINDOWFOCUSLOST:
             self.open("pause")
         elif e.type == pg.KEYDOWN:
-            if e.key == pg.K_ESCAPE:
+            code = e.key
+            if code == pg.K_UNKNOWN:
+                code = LETTER_KEYS.get(getattr(e, "scancode", None))
+                if code is None:
+                    return
+            if code == pg.K_ESCAPE:
                 self.waiting = False
             elif self.waiting:
-                if self.page == "keys" and e.key not in SYSTEM and e.key not in ALTERNATE:
-                    self.assign(self.keys, e.key)
-            elif e.key == pg.K_F1:
+                if self.page == "keys" and code not in SYSTEM and code not in ALTERNATE:
+                    self.assign(self.keys, code)
+            elif code == pg.K_F1:
                 self.open("pause")
-            elif e.key == pg.K_m:
+            elif code == pg.K_m:
                 self.muted = not self.muted
                 self.save()
-            elif e.key in ALTERNATE:
-                self.act(ALTERNATE[e.key])
-            elif e.key in self.keys:
-                self.act(ACTIONS[self.keys.index(e.key)])
+            elif code in ALTERNATE:
+                self.act(ALTERNATE[code])
+            elif code in self.keys:
+                self.act(ACTIONS[self.keys.index(code)])
         elif e.type == pg.JOYBUTTONDOWN:
             if self.waiting and self.page == "buttons":
                 self.assign(self.buttons, e.button)

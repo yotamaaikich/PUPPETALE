@@ -2,8 +2,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pygame as pg
+
 from attacks import DURATION, STEP, Beam, Wave
 from battle import ENEMY_HP, MAX_HP, Battle
+from controls import Controls
 from game import OPENINGS, Game
 
 
@@ -85,6 +88,40 @@ class GameTest(unittest.TestCase):
     def test_unreadable_save(self):
         self.path.write_text("{", encoding="utf8")
         self.assertEqual(Game(self.path).mode, "opening")
+
+
+class ControlsTest(unittest.TestCase):
+    def setUp(self):
+        pg.joystick.init()
+        self.addCleanup(pg.joystick.quit)
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "save.json"
+
+    def test_confirm_uses_key_not_text(self):
+        for key, text in [(pg.K_z, "z"), (pg.K_z, "ｚ"), (pg.K_UNKNOWN, "")]:
+            game = Game(self.path)
+            controls = Controls(game)
+            event = pg.event.Event(pg.KEYDOWN, key=key, scancode=pg.KSCAN_Z, unicode=text)
+            controls.event(event)
+            self.assertEqual(game.opening_time, game.opening[1][0])
+            game.back()
+            game.battle.switch("menu")
+            game.battle.command = 0
+            controls.event(event)
+            self.assertEqual(game.battle.mode, "aim")
+            controls.event(event)
+            self.assertEqual(game.battle.mode, "result")
+
+    def test_enter_and_remapped_confirm(self):
+        game = Game(self.path)
+        controls = Controls(game)
+        controls.keys[4] = pg.K_v
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_UNKNOWN, scancode=pg.KSCAN_Z))
+        self.assertEqual(game.opening_time, 0)
+        for i, key in enumerate((pg.K_v, pg.K_RETURN, pg.K_KP_ENTER), start=1):
+            controls.event(pg.event.Event(pg.KEYDOWN, key=key))
+            self.assertEqual(game.opening_time, game.opening[i][0])
 
 
 class BattleTest(unittest.TestCase):
