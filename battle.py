@@ -1,8 +1,9 @@
-"""糸遣いとの一戦。入力と状態の更新を描画から分けている。"""
+"""不気味な人形との戦闘。"""
 
 from attacks import DURATION, STEP, Wave
 
 MAX_HP = 20
+ENEMY = "不気味な人形"
 ENEMY_HP = 39
 FOOD = (("あめ玉", 8), ("炭酸水", 14))
 COMMANDS = ("攻撃", "行動", "道具", "解放")
@@ -120,7 +121,7 @@ class Battle:
         if self.enemy_hp == 0:
             self.finish("勝利", 3)
             return
-        self.show_result(f"糸遣いに {self.damage} ダメージ", 3)
+        self.show_result(f"{ENEMY}に {self.damage} ダメージ", 3)
 
     def eat(self):
         name, amount = FOOD[self.cursor]

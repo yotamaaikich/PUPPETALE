@@ -4,7 +4,26 @@ import json
 import os
 from pathlib import Path
 
+from attacks import STEP
 from battle import Battle
+
+# 戦闘前の台詞（UNDERTALE）。各行の表示開始は秒単位。
+OPENINGS = (
+    (
+        (0.0, "it's a beautiful day outside."),
+        (1.8, "birds are singing, flowers are blooming..."),
+        (4.1, "on days like these, kids like you..."),
+        (6.8, "Should be burning in hell."),
+    ),
+    (
+        (0.0, "anyway, as i was saying, it's a nice day out."),
+        (2.7, "why not relax and take a load off?"),
+    ),
+    (
+        (0.0, "ready?"),
+        (1.1, "here we go."),
+    ),
+)
 
 KANA = (
     "アイウエオカキクケコ",
@@ -47,8 +66,18 @@ class Game:
         self.grid = KANA
         self.row = self.col = self.cursor = 0
         self.sounds = []
-        self.mode = "battle"
+        self.mode = "opening"
+        self.opening_index = 0
+        self.opening_time = 0.0
         self.battle = Battle(bool(self.data.get("hard", False)))
+
+    @property
+    def opening(self):
+        return OPENINGS[self.opening_index]
+
+    @property
+    def opening_end(self):
+        return self.opening[-1][0] + 2.2
 
     def save(self):
         try:
@@ -60,13 +89,22 @@ class Game:
         except OSError:
             self.error = True
 
-    def reset(self, hard=None):
+    def reset(self, hard=None, *, opening_index=0):
         if hard is None:
             hard = self.battle.hard
         self.data["hard"] = hard
-        self.mode = "battle"
+        self.mode = "opening"
+        self.opening_index = opening_index
+        self.opening_time = 0.0
         self.battle = Battle(hard)
         self.save()
+
+    def retry(self):
+        index = 0
+        # 初回は最初の弾幕を切り抜けた場合にだけ次の台詞に進む。
+        if self.battle.ending == "敗北" and (self.battle.turn > 0 or self.opening_index > 0):
+            index = min(self.opening_index + 1, len(OPENINGS) - 1)
+        self.reset(opening_index=index)
 
     def edit_name(self):
         self.name = ""
@@ -75,6 +113,8 @@ class Game:
         self.mode = "name"
 
     def move(self, dx, dy):
+        if self.mode == "opening":
+            return
         if self.mode == "battle":
             self.battle.move(dx or dy)
             return
@@ -87,7 +127,9 @@ class Game:
         self.sounds.append("move")
 
     def back(self):
-        if self.mode == "battle":
+        if self.mode == "opening":
+            self.mode = "battle"
+        elif self.mode == "battle":
             self.battle.back()
         elif self.mode == "name":
             if self.name:
@@ -115,14 +157,20 @@ class Game:
             self.sounds.append("no")
 
     def confirm(self):
-        if self.mode == "battle":
+        if self.mode == "opening":
+            for start, _ in self.opening:
+                if start > self.opening_time:
+                    self.opening_time = start
+                    return
+            self.mode = "battle"
+        elif self.mode == "battle":
             self.battle.confirm()
             if self.battle.mode == "quit":
                 self.mode = "quit"
             elif self.battle.mode == "restart":
                 self.reset(not self.battle.hard)
             elif self.battle.mode == "retry":
-                self.reset()
+                self.retry()
         elif self.mode == "name":
             self.sounds.append("select")
             self.name_key()
@@ -134,5 +182,9 @@ class Game:
                 self.reset(self.name in ("ゼロ", "ZERO"))
 
     def step(self, dx, dy, slow):
-        if self.mode == "battle":
+        if self.mode == "opening":
+            self.opening_time += STEP
+            if self.opening_time >= self.opening_end:
+                self.mode = "battle"
+        elif self.mode == "battle":
             self.battle.step(dx, dy, slow)

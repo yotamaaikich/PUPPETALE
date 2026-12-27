@@ -5,7 +5,7 @@ from math import pi, sin
 import pygame as pg
 
 from attacks import DURATION, HEIGHT, PATTERNS, WIDTH
-from battle import COMMANDS, ENEMY_HP, FOOD, KNOTS, MAX_HP
+from battle import COMMANDS, ENEMY, ENEMY_HP, FOOD, KNOTS, MAX_HP
 from game import KANA, SPECIAL
 
 SIZE = (400, 280)
@@ -139,7 +139,7 @@ class Screen:
         if hit and g.time < 0.23:
             pg.draw.line(self.canvas, WHITE, (177, 109), (220, 53), 2)
         if g.mode in ("aim", "result") and g.command == 0:
-            self.text("糸遣い", 17, 42)
+            self.text(ENEMY, 17, 42)
             self.box(17, 65, 69, 5, DARK, 0)
             self.box(17, 65, round(69 * g.enemy_hp / ENEMY_HP), 5, RED, 0)
             if g.mode == "result":
@@ -231,7 +231,7 @@ class Screen:
                 "道具でHPを回復",
                 f"解放まで あと{remaining}か所" if remaining else "人形を解放する",
             )
-            self.text(f"糸遣い    HP {g.enemy_hp} / {ENEMY_HP}", 32, 141)
+            self.text(f"{ENEMY}    HP {g.enemy_hp} / {ENEMY_HP}", 32, 141)
             self.text(hints[g.command], 32, 164)
         self.status(g, 199)
         self.commands(g)
@@ -332,7 +332,20 @@ class Screen:
                 self.star(x - self.font.size(label)[0] // 2 - 11, y + 8, 6, BLUE)
             self.text(label, x, y, YELLOW if position == i else WHITE, True)
 
-    def intro(self, game):
+    def opening(self, lines, elapsed):
+        y = 132 - (len(lines) - 1) * 15 - 9
+        for i, (start, line) in enumerate(lines):
+            if elapsed < start:
+                break
+            # 行の途中で表示位置が動かないよう、全文の幅で中央に合わせる。
+            x = (SIZE[0] - self.font.size(line)[0]) // 2
+            if i == len(lines) - 1:
+                self.text(line, x, y + 30 * i + 18)
+            else:
+                letters = 1 + int((elapsed - start) * 26)
+                self.text(line[:letters], x, y + i * 30)
+
+    def name_input(self, game):
         ok, back, menu = self.keys
         if game.mode == "name":
             self.text("プレイヤーの名前", 200, 8, WHITE, True)
@@ -410,10 +423,12 @@ class Screen:
         self.canvas.fill(BLACK)
         if ctrl.page:
             self.settings(ctrl)
+        elif game.mode == "opening":
+            self.opening(game.opening, game.opening_time)
         elif game.mode == "battle":
             self.draw(game.battle, t)
         else:
-            self.intro(game)
+            self.name_input(game)
         if game.error:
             self.box(0, 253, 400, 27, BLACK, 0)
             self.text("記録を保存できませんでした", 200, 256, RED, True)

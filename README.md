@@ -1,12 +1,14 @@
-# 糸遣い
+# PUPPETALE
 
-操り人形と戦う弾幕ゲームです。『UNDERTALE』のボス戦を参考に、PythonとPygameで作りました。
+「不気味な人形」と戦う弾幕ゲームです。『UNDERTALE』のボス戦を参考に、PythonとPygameで作りました。
 
-[Windows版をダウンロード](https://github.com/yotamaaikich/after-save/releases/latest/download/AfterSave.exe)
+[Windows版をダウンロード](https://github.com/yotamaaikich/after-save/releases/latest/download/PUPPETALE.exe)
 
 ## 遊び方
 
-矢印キーでコマンドを選び、Zで決定、Xで戻ります。Cで一時停止とキー設定ができます。
+戦闘前の英文はZで次の行に進み、Xでスキップできます。最初の攻撃をしのいだ後で負けると、次の対戦から台詞が変わります。
+
+戦闘中は矢印キーでコマンドを選び、Zで決定、Xで戻ります。Cで一時停止とキー設定ができます。
 
 「攻撃」を選んだら、もう一度Zを押して青い針を止めます。真ん中に近いほどダメージが大きくなりますが、最初の一発だけは必ずよけられます。
 

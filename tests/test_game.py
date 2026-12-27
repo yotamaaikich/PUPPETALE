@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from attacks import DURATION, STEP, Beam, Wave
 from battle import ENEMY_HP, MAX_HP, Battle
-from game import Game
+from game import OPENINGS, Game
 
 
 class GameTest(unittest.TestCase):
@@ -13,13 +13,62 @@ class GameTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "save.json"
 
-    def test_starts_in_battle_even_with_old_save(self):
+    def test_opening_ignores_old_save(self):
         self.path.write_text('{"slot":{"name":"A","page":3},"visits":5}', encoding="utf8")
         game = Game(self.path)
+        self.assertEqual(game.mode, "opening")
+        for _ in range(round((game.opening_end - 0.1) / STEP)):
+            game.step(0, 0, False)
+        self.assertEqual(game.mode, "opening")
+        self.assertEqual(game.battle.time, 0)
+        for _ in range(15):
+            game.step(0, 0, False)
         self.assertEqual(game.mode, "battle")
         self.assertEqual(game.battle.mode, "menu")
         self.assertEqual(game.battle.hp, MAX_HP)
         self.assertEqual(game.battle.links, 0)
+
+    def test_advance_opening(self):
+        game = Game(self.path)
+        for start, _ in game.opening:
+            self.assertEqual(game.mode, "opening")
+            self.assertEqual(game.opening_time, start)
+            game.confirm()
+        self.assertEqual(game.mode, "battle")
+        self.assertEqual(game.battle.mode, "menu")
+
+    def test_first_wave_loss_repeats_opening(self):
+        game = Game(self.path)
+        game.back()
+        self.assertEqual(game.mode, "battle")
+        game.battle.finish("敗北", 1)
+        game.confirm()
+        self.assertEqual(game.mode, "opening")
+        self.assertEqual(game.opening, OPENINGS[0])
+        self.assertEqual(game.battle.mode, "menu")
+
+    def test_defeat_changes_opening(self):
+        game = Game(self.path)
+        for survived, expected in [(1, 1), (0, 2), (3, 2)]:
+            game.back()
+            game.battle.turn = survived
+            game.battle.finish("敗北", 1)
+            game.confirm()
+            self.assertEqual(game.mode, "opening")
+            self.assertEqual(game.opening, OPENINGS[expected])
+            self.assertEqual(game.opening_time, 0)
+        self.assertEqual(Game(self.path).opening, OPENINGS[0])
+
+    def test_new_fight_resets_opening(self):
+        for ending, choice in [("勝利", 0), ("解放", 0), ("敗北", 1)]:
+            game = Game(self.path)
+            game.reset(opening_index=2)
+            game.back()
+            game.battle.finish(ending, 1)
+            game.battle.cursor = choice
+            game.confirm()
+            self.assertEqual(game.opening, OPENINGS[0])
+            self.assertEqual(game.battle.hard, choice == 1)
 
     def test_name_and_difficulty(self):
         game = Game(self.path)
@@ -35,7 +84,7 @@ class GameTest(unittest.TestCase):
 
     def test_unreadable_save(self):
         self.path.write_text("{", encoding="utf8")
-        self.assertEqual(Game(self.path).mode, "battle")
+        self.assertEqual(Game(self.path).mode, "opening")
 
 
 class BattleTest(unittest.TestCase):

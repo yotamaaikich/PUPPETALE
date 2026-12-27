@@ -15,6 +15,7 @@ ASSETS = Path(__file__).with_name("assets")
 class Audio:
     def __init__(self):
         self.muted = False
+        self.music_started = False
         self.effects = {}
         if not pg.mixer.get_init():
             return
@@ -42,7 +43,15 @@ class Audio:
             self.effects[name] = pg.mixer.Sound(buffer=samples)
         pg.mixer.music.load(ASSETS / "loop.ogg")
         pg.mixer.music.set_volume(0.35)
-        pg.mixer.music.play(-1)
+
+    def battle_music(self, playing):
+        if not self.effects or self.music_started == playing:
+            return
+        if playing:
+            pg.mixer.music.play(-1)
+        else:
+            pg.mixer.music.stop()
+        self.music_started = playing
 
     def toggle(self):
         self.muted = not self.muted
@@ -59,7 +68,7 @@ class Audio:
 def main():
     pg.mixer.pre_init(44100, -16, 2, 512)
     pg.init()
-    pg.display.set_caption("糸遣い")
+    pg.display.set_caption("PUPPETALE")
     sw, sh = pg.display.get_desktop_sizes()[0]
     scale = max(1, min(4, int(sw * 0.95 / SIZE[0]), int((sh - 90) / SIZE[1])))
     window = pg.display.set_mode((SIZE[0] * scale, SIZE[1] * scale), pg.RESIZABLE)
@@ -101,7 +110,9 @@ def main():
                 game.step(dx, dy, slow)
                 pending -= STEP
             audio.play(game.sounds)
-            if game.battle:
+            if game.mode in ("opening", "battle"):
+                audio.battle_music(game.mode == "battle")
+            if game.mode == "battle":
                 audio.play(game.battle.sounds)
         surface = screen.render(game, controls, elapsed, exit_time)
         target = surface.get_rect().fit(window.get_rect())
