@@ -2,7 +2,7 @@
 
 『UNDERTALE』のボス戦を参考にした弾幕ゲームです。「不気味な人形」を倒すか、糸をほどいて人形を解放するとクリアです。
 
-[Windows版をダウンロード](https://github.com/yotamaaikich/after-save/releases/latest/download/PUPPETALE.exe)
+[Windows版をダウンロード](https://github.com/yotamaaikich/PUPPETALE/releases/latest/download/PUPPETALE.exe)
 
 ダウンロードした PUPPETALE.exe をダブルクリックすると起動します。Pythonのインストールは不要です。
 
