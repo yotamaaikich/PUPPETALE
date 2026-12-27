@@ -20,7 +20,6 @@ LATIN = ("ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789!?-_")
 SPECIAL = {
     "ゼロ": "高難度で始めますか？",
     "ZERO": "高難度で始めますか？",
-    "イト": "糸遣いと同じ名前で始めますか？",
 }
 
 
@@ -89,10 +88,7 @@ class Game:
 
     def back(self):
         if self.mode == "battle":
-            if self.battle.mode in ("reply", "end"):
-                self.battle.time = max(self.battle.time, 1)
-            else:
-                self.battle.back()
+            self.battle.back()
         elif self.mode == "name":
             if self.name:
                 self.name = self.name[:-1]

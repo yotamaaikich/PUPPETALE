@@ -5,7 +5,7 @@ from math import pi, sin
 import pygame as pg
 
 from attacks import DURATION, HEIGHT, PATTERNS, WIDTH
-from battle import COMMANDS, ENEMY_HP, FOOD, MAX_HP
+from battle import COMMANDS, ENEMY_HP, FOOD, KNOTS, MAX_HP
 from game import KANA, SPECIAL
 
 SIZE = (400, 280)
@@ -117,37 +117,14 @@ class Screen:
             ],
         )
 
-    def bubble(self, speech, t):
-        lines = speech.split("\n")
-        width = max(self.font.size(line)[0] for line in lines) + 20
-        height = 15 + len(lines) * 19
-        x, y = min(254, 394 - width), 50 - height // 2
-        # 角と吹き出しの先端をドット単位で描く
-        for pad, color in ((0, WHITE), (2, BLACK)):
-            for dx, dy in ((7, 0), (4, 1), (2, 2), (1, 4), (0, 7)):
-                sx, sy = dx + pad, dy + pad
-                self.box(x + sx, y + sy, width - 2 * sx, height - 2 * sy, color, 0)
-        tip = y + height - 21
-        for i, length in enumerate((2, 4, 6, 8, 11, 14, 17, 20, 15, 10)):
-            self.box(x - length, tip + i * 2, length + 2, 2, WHITE, 0)
-        for i, length in enumerate((0, 2, 4, 6, 9, 12, 10)):
-            self.box(x - length, tip + 2 + i * 2, length + 3, 2, BLACK, 0)
-        shown = len(speech) if t is None else max(1, int(t * 29))
-        for i, line in enumerate(speech[:shown].split("\n")):
-            self.text(line, x + 10, y + 8 + i * 19)
-
     def portrait(self, g, t):
-        face, speech = g.face, g.speech
-        if g.mode == "talk":
-            face, speech = 0, g.scene.speech
-        elif g.mode == "aim":
-            face, speech = 1, "来い。"
+        face = g.face
+        if g.mode in ("aim", "eat"):
+            face = 1
         elif g.mode == "dodge":
-            face, speech = (3 if g.wave.next_spawn - g.time < 0.2 else 0), ""
-        elif g.mode == "eat":
-            face, speech = 1, ""
-        hit = g.command == 0 and g.mode == "reply" and g.time < 0.36
-        center = 172 if speech else 200
+            face = 3 if g.wave.next_spawn - g.time < 0.2 else 0
+        hit = g.command == 0 and g.mode == "result" and g.time < 0.36
+        center = 200
         if hit:
             if g.damage:
                 center += round(6 * sin(g.time * 86) * (1 - g.time / 0.36))
@@ -159,15 +136,13 @@ class Screen:
         self.canvas.blit(sprite, (center - 64, 2))
         if getattr(self, "player", ""):
             self.text(self.player, 20, 107, GRAY)
-        if speech:
-            self.bubble(speech, g.time if g.mode in ("reply", "talk", "end") else None)
         if hit and g.time < 0.23:
-            pg.draw.line(self.canvas, WHITE, (149, 109), (192, 53), 2)
-        if g.mode in ("aim", "reply") and g.command == 0:
+            pg.draw.line(self.canvas, WHITE, (177, 109), (220, 53), 2)
+        if g.mode in ("aim", "result") and g.command == 0:
             self.text("糸遣い", 17, 42)
             self.box(17, 65, 69, 5, DARK, 0)
             self.box(17, 65, round(69 * g.enemy_hp / ENEMY_HP), 5, RED, 0)
-            if g.mode == "reply":
+            if g.mode == "result":
                 self.text(f"-{g.damage}" if g.damage else "MISS", 52, 76, RED, True)
         if g.hard:
             self.text("HARD", 17, 10, RED)
@@ -218,24 +193,23 @@ class Screen:
                 self.star(x - self.font.size(label)[0] // 2 - 10, y + 8, 6, BLUE)
             self.text(label, x, y, color, True)
 
-    def panel(self, g, t):
+    def panel(self, g):
         self.box(18, 130, 364, 62)
         if g.mode == "end":
             self.text(g.ending, 200, 140, YELLOW if g.hp else RED, True)
-            self.text(g.message, 200, 162, WHITE, True)
-            self.options(g, 226)
-            turn_count = g.turn + int(g.command != 3)
-            self.text(f"{turn_count} ターン    HP {g.hp}/{MAX_HP}", 200, 199, GRAY, True)
+            turns = g.turn + int(g.command != 3)
+            self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 162, WHITE, True)
+            self.options(g, 209)
             return
-        if g.mode == "talk":
-            self.text(g.scene.hint, 32, 140, WHITE)
+        if g.mode == "untie":
+            self.text(KNOTS[g.links][1], 32, 140)
             self.options(g, 165)
         elif g.mode == "eat":
-            hint = f"HPを {FOOD[g.cursor][1]} 回復する。"
+            hint = f"HP +{FOOD[g.cursor][1]}"
             if g.items[g.cursor] == 0:
-                hint = "使い切った。"
+                hint = "残り 0"
             elif g.hp == MAX_HP:
-                hint = "HPは 満タンだ。"
+                hint = "HP最大"
             self.text(hint, 32, 140)
             self.options(g, 165)
         elif g.mode == "aim":
@@ -246,11 +220,19 @@ class Screen:
             marker = round(45 + g.marker * 310)
             self.box(marker - 3, 159, 7, 26, BLACK, 0)
             self.box(marker - 1, 159, 3, 26, BLUE, 0)
+        elif g.mode == "result":
+            self.text(g.result, 32, 141)
+            self.text(f"次の攻撃　{PATTERNS[g.wave.pattern]}", 32, 164, GRAY)
         else:
-            self.star(35, 149, 5, WHITE)
-            self.text(g.message, 48, 141)
-            if g.mode == "reply" and t % 1 < 0.7:
-                pg.draw.polygon(self.canvas, YELLOW, [(359, 177), (369, 177), (364, 182)])
+            remaining = len(KNOTS) - g.links
+            hints = (
+                "青い針を中央で止める",
+                "人形の糸をほどく" if remaining else "すべて解除済み",
+                "道具でHPを回復",
+                f"解放まで あと{remaining}か所" if remaining else "人形を解放する",
+            )
+            self.text(f"糸遣い    HP {g.enemy_hp} / {ENEMY_HP}", 32, 141)
+            self.text(hints[g.command], 32, 164)
         self.status(g, 199)
         self.commands(g)
 
@@ -411,12 +393,14 @@ class Screen:
             self.dodge(g)
             help_text = f"移動キーで回避   Shift  低速   {menu} 休止"
             if g.wave.pattern == 2:
-                help_text = "赤い点を 逆順に狙ってくる。"
+                help_text = "赤い点を逆順に攻撃"
         else:
-            self.panel(g, t)
+            self.panel(g)
             help_text = f"左右 選択   {ok} 決定   {back} 戻る   {menu} 設定"
-            if g.mode == "reply":
-                help_text = f"{ok}  で回避開始     Shift  で低速移動"
+            if g.mode == "result":
+                help_text = f"{ok} 回避開始    赤い線から離れる"
+            elif g.mode == "end":
+                help_text = f"左右 選択    {ok} 決定"
         self.text(help_text, 200, 261, GRAY, True)
         return self.canvas
 

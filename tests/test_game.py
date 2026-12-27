@@ -18,7 +18,8 @@ class GameTest(unittest.TestCase):
         game = Game(self.path)
         self.assertEqual(game.mode, "battle")
         self.assertEqual(game.battle.mode, "menu")
-        self.assertEqual(game.battle.speech, Battle().speech)
+        self.assertEqual(game.battle.hp, MAX_HP)
+        self.assertEqual(game.battle.links, 0)
 
     def test_name_and_difficulty(self):
         game = Game(self.path)
@@ -47,13 +48,23 @@ class BattleTest(unittest.TestCase):
             game.confirm()
             game.move(choice)
             game.confirm()
-            self.assertEqual(game.mode, "reply")
+            self.assertEqual(game.mode, "result")
             game.confirm()
             game.wave.elapsed = DURATION - STEP / 2
             game.step()
         self.assertEqual(game.links, 3)
         game.confirm()
         self.assertEqual(game.ending, "解放")
+
+    def test_wrong_knot(self):
+        game = Battle()
+        game.confirm()
+        self.assertEqual(game.mode, "untie")
+        game.confirm()
+        self.assertEqual(game.links, 0)
+        self.assertEqual(game.result, "解除失敗")
+        game.confirm()
+        self.assertEqual(game.mode, "dodge")
 
     def test_attack(self):
         game = Battle()

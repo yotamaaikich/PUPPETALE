@@ -26,7 +26,6 @@ class Audio:
             ("hit", 300, 43, 0.23),
             ("hurt", 160, 32, 0.15),
             ("lose", 200, 35, 0.65),
-            ("voice", 250, 180, 0.029),
             ("charge", 220, 890, 0.18),
             ("beam", 1150, 50, 0.22),
         ):
@@ -37,7 +36,7 @@ class Audio:
             count = int(rate * length)
             for i in range(count):
                 phase += (freq + (end - freq) * i / count) / rate
-                level = 600 if name in ("voice", "charge") else 1400 if name == "beam" else 1900
+                level = 600 if name == "charge" else 1400 if name == "beam" else 1900
                 value = int(level * (1 - i / count)) * (1 if sin(tau * phase) > 0 else -1)
                 samples.extend([value] * channels)
             self.effects[name] = pg.mixer.Sound(buffer=samples)
