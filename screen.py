@@ -1,11 +1,11 @@
 """400 × 280 の画面に描き、最後に main 側でウィンドウに合わせて拡大する。"""
 
-from math import pi, sin
+from math import atan2, degrees, pi, sin
 
 import pygame as pg
 
-from attacks import FINAL_DURATION, PATTERNS, pattern_for
-from battle import COMMANDS, ENEMY, ENEMY_HP, FOOD, MAX_HP, PARTS
+from attacks import FINAL_DURATION
+from battle import COMMANDS, ENEMY, ENEMY_HP, FOOD, MAX_HP
 from game import KANA
 
 SIZE = (400, 280)
@@ -38,21 +38,6 @@ ICONS = (
         "#............",
     ),
     (
-        ".............",
-        "..#########..",
-        ".##.......##.",
-        "##.........##",
-        "#...........#",
-        "#..#..#..#..#",
-        "#...........#",
-        "##.........##",
-        ".##.......##.",
-        "..####..###..",
-        ".....#.#.....",
-        ".....##......",
-        ".....#.......",
-    ),
-    (
         "....#####....",
         "....#####....",
         ".....#.#.....",
@@ -67,21 +52,6 @@ ICONS = (
         "...#######...",
         ".............",
     ),
-    (
-        ".....###.....",
-        "....##.##....",
-        "...##...##...",
-        "...#.....#...",
-        "...#.........",
-        ".###########.",
-        ".#.........#.",
-        ".#....#....#.",
-        ".#...###...#.",
-        ".#....#....#.",
-        ".#....#....#.",
-        ".#.........#.",
-        ".###########.",
-    ),
 )
 
 
@@ -90,7 +60,16 @@ class Screen:
         self.keys = ("Z", "X", "C")
         self.canvas = pg.Surface(SIZE)
         self.font = pg.font.Font(assets / "DotGothic16-Regular.ttf", 16)
+        sheet = pg.image.load(assets / "plush.png").convert_alpha()
+        self.plush = {}
+        for row, animal in enumerate(("rabbit", "owl", "bear")):
+            for pose in range(3):
+                sprite = sheet.subsurface(32 * pose, 32 * row, 32, 32)
+                if animal == "bear":
+                    sprite = pg.transform.scale(sprite, (38, 38))
+                self.plush[animal, pose] = sprite
         self.puppet = pg.image.load(assets / "puppet.png").convert_alpha()
+        self.small = {}
 
     def text(self, message, x, y, color=WHITE, center=False):
         for row, line in enumerate(message.split("\n")):
@@ -119,6 +98,20 @@ class Screen:
             ],
         )
 
+    def small_portrait(self, frame, row, sprite):
+        # 連弾が背後を通るので、人形の外側の黒だけを透明にする。
+        key = frame, row
+        if key not in self.small:
+            black = pg.mask.from_threshold(sprite, (0, 0, 0, 255), (1, 1, 1, 1))
+            outline = black.connected_component((0, 0))
+            outline.invert()
+            mask = pg.Mask(sprite.get_size())
+            for offset in ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)):
+                mask.draw(outline, offset)
+            cutout = mask.to_surface(setsurface=sprite, unsetcolor=(0, 0, 0, 0))
+            self.small[key] = pg.transform.scale(cutout, (72, 69))
+        return self.small[key]
+
     def portrait(self, g, t):
         face = g.face
         if g.mode in ("aim", "eat"):
@@ -133,15 +126,17 @@ class Screen:
             else:
                 center -= round(49 * sin(pi * g.time / 0.36))
         frame = int(t * (9 + g.phase * 2)) % 16
-        detached = g.wave.finale or g.ending in ("解放", "勝利")
-        row = 12 if detached else face + 4 * min(g.phase, 2)
-        if detached:
-            frame = 0
+        row = 12 if g.wave.finale else face + 4 * min(g.phase, 2)
         sprite = self.puppet.subsurface(frame * 128, row * 122, 128, 122)
         if g.mode == "dodge":
-            self.canvas.blit(sprite, (-30 if g.wave.bridge else -15, 57))
+            if g.wave.in_ring:
+                sprite = self.small_portrait(frame, row, sprite)
+                pos = (200, 46)
+            else:
+                pos = (46 if g.wave.shifting else 49, 118)
         else:
-            self.canvas.blit(sprite, (center - 64, 2))
+            pos = (center, 64)
+        self.canvas.blit(sprite, sprite.get_rect(center=pos))
         if g.mode != "dodge" and getattr(self, "player", ""):
             self.text(self.player, 20, 107, GRAY)
         if hit and g.time < 0.23:
@@ -159,20 +154,13 @@ class Screen:
         self.box(46, y + 3, 100 * g.hp // MAX_HP, 10, PURPLE, 0)
         self.box(46, y + 3, 100 * (g.hp - g.pending) // MAX_HP, 10, YELLOW, 0)
         self.text(f"{g.hp:02} / {MAX_HP}", 155, y, RED if g.hp <= 6 else WHITE)
-        self.text("解除", 280, y)
-        for i in range(len(PARTS)):
-            x = 326 + i * 22
-            lit = i < g.links
-            pg.draw.polygon(
-                self.canvas,
-                YELLOW if lit else WHITE,
-                [(x, y + 1), (x + 6, y + 8), (x, y + 15), (x - 6, y + 8)],
-                0 if lit else 2,
-            )
+        if g.mode == "dodge":
+            self.text(g.wave.name, 252, y, YELLOW if g.wave.finale else WHITE)
+            self.text(f"{max(0, g.wave.duration - g.wave.elapsed):.1f} s", 333, y, GRAY)
 
     def commands(self, g):
         for i, label in enumerate(COMMANDS):
-            x, y = 18 + i * 94, 222
+            x, y = 98 + i * 122, 222
             on = i == g.command
             ink = YELLOW if on else ORANGE
             self.box(x, y, 82, 31, ink, 2)
@@ -183,8 +171,6 @@ class Screen:
                     for col, pixel in enumerate(pattern):
                         if pixel == "#":
                             self.canvas.set_at((x + 13 + col, y + 9 + row), ink)
-            if i == 3 and g.links == len(PARTS):
-                ink = YELLOW
             for n, letter in enumerate(label):
                 left = x + 34 + n * 18
                 self.text(letter, left, y + 8, ink)
@@ -208,13 +194,7 @@ class Screen:
             self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 162, WHITE, True)
             self.options(g, 209)
             return
-        if g.mode == "untie":
-            self.text(f"{PARTS[g.links]}　次の弾幕で黄色の結び目を３つ取る", 32, 140, YELLOW)
-            self.text("３つそろう前に当たると１つ失う", 32, 164)
-        elif g.mode == "release":
-            self.text("最後の糸", 32, 140, YELLOW)
-            self.text(f"{FINAL_DURATION:.1f} 秒間よけきれば解放", 32, 164)
-        elif g.mode == "eat":
+        if g.mode == "eat":
             hint = f"HP +{FOOD[g.cursor][1]}"
             if g.items[g.cursor] == 0:
                 hint = "残り 0"
@@ -233,22 +213,14 @@ class Screen:
         elif g.mode == "result":
             self.text(g.result, 32, 141)
             if g.wave.finale:
-                self.text(f"最後の糸　{FINAL_DURATION:.0f}秒間よけきる", 32, 164, YELLOW)
+                self.text(f"{g.wave.name}　{FINAL_DURATION:.0f}秒", 32, 164, YELLOW)
             else:
                 self.text(f"次の攻撃　{g.wave.name}", 32, 164, GRAY)
         else:
-            remaining = len(PARTS) - g.links
-            hints = (
-                "青い針を中央で止める",
-                f"{PARTS[g.links]}の糸をほどく" if remaining else "すべて解除済み",
-                "道具でHPを回復",
-                f"解放まで あと{remaining}か所" if remaining else "最後の攻撃をよけきる",
-            )
-            if g.result and g.command in (1, 3):
-                self.text(g.result, 32, 141, YELLOW if g.wave.target is None else RED)
-            else:
-                self.text(f"{ENEMY}    HP {g.enemy_hp} / {ENEMY_HP}", 32, 141)
-            self.text(hints[g.command], 32, 164)
+            self.text(ENEMY, 32, 141)
+            self.text(f"HP  {g.enemy_hp:02} / {ENEMY_HP}", 263, 141)
+            self.box(32, 168, 336, 9, DARK, 0)
+            self.box(32, 168, 336 * g.enemy_hp // ENEMY_HP, 9, RED, 0)
         self.status(g, 199)
         self.commands(g)
 
@@ -263,12 +235,14 @@ class Screen:
         color = THREAD if b.sweep else WHITE
         if b.active:
             r = b.radius
-            self.canvas.set_clip((x - 7, y - 7, width + 14, height + 14))
+            clip = (0, 0, 400, 252) if b.radial else (x - 7, y - 7, width + 14, height + 14)
+            self.canvas.set_clip(clip)
+            start, end = (-82, 334) if b.radial else (0, 230)
             pg.draw.polygon(
-                self.canvas, color, [point(0, -r), point(230, -r), point(230, r), point(0, r)]
+                self.canvas, color, [point(start, -r), point(end, -r), point(end, r), point(start, r)]
             )
             self.canvas.set_clip(None)
-        elif b.age < b.warning:
+        elif b.age < b.warning and not b.radial:
             self.canvas.set_clip((x, y, width, height))
             for i in range(0, 230, 8):
                 pg.draw.line(
@@ -283,56 +257,34 @@ class Screen:
             self.canvas.set_clip(None)
 
     def muzzle(self, b, x, y):
-        # 糸巻きの上下が開き、中心から発射。撃った瞬間だけ後ろに下がる。
+        # ぬいぐるみの口を狙う方向に向け、発射と同時に少し後ろへ引く。
         charge = min(1, b.age / b.warning)
         recoil = 4 * max(0, 1 - (b.age - b.warning) / 0.14) if b.active else 0
-        slide = 5 * max(0, 1 - b.age / 0.17) ** 2 + recoil
-        slide += 40 * max(0, b.age - b.warning - b.hold)
-        gap = min(11, b.radius) if b.active else 1 + 4 * charge
-        ink = THREAD if b.sweep else WHITE
-
-        def point(a, h):
-            return (
-                round(x + b.sx + (a - slide) * b.dx - h * b.dy),
-                round(y + b.sy + (a - slide) * b.dy + h * b.dx),
-            )
-
-        def shape(vertices, color):
-            pg.draw.polygon(self.canvas, color, [point(a, h) for a, h in vertices])
-
+        slide = 6 * max(0, 1 - b.age / 0.17) ** 2 + recoil
+        fade = max(0, b.age - b.warning - b.hold) / 0.12
+        pose = 2 if b.active else int(0.55 < charge < 1)
+        sprite = self.plush[b.plush, pose]
+        mouth = sprite.get_width() * 0.28
+        angle = degrees(atan2(b.dx, b.dy))
+        sprite = pg.transform.rotate(sprite, angle)
+        if fade:
+            sprite.set_alpha(round(255 * (1 - fade)))
+        mx, my = x + b.sx, y + b.sy
+        offset = mouth + slide + fade * 5
+        center = round(mx - b.dx * offset), round(my - b.dy * offset)
+        self.canvas.blit(sprite, sprite.get_rect(center=center))
         if b.active:
-            shape([(-11, 0), (0, -b.radius), (6, -b.radius), (6, b.radius), (0, b.radius)], ink)
-        for sign in (-1, 1):
-            jaw = [(-18, 4), (-10, gap + 4), (2, gap + 6), (-3, gap + 1), (-11, gap)]
-            shape([(a, sign * h) for a, h in jaw], ink)
-        shape([(-23, 0), (-14, -9), (-4, 0), (-14, 9)], ink)
-        shape([(-19, 0), (-14, -5), (-8, 0), (-14, 5)], BLACK)
-        if b.age < b.warning or b.active:
-            eye = ink if b.active else THREAD if b.sweep else RED
-            self.star(*point(-14, 0), 3 if b.active else round(1 + 2 * charge), eye)
-        if not b.active and 0.65 < charge < 1:
-            pg.draw.line(self.canvas, ink, point(-5, 0), point(6, 0))
-
-    @staticmethod
-    def dodge_hint(wave):
-        if wave.gravity != (0, 0):
-            return {
-                (0, 1): "上でジャンプ　長押しで高く",
-                (0, -1): "下でジャンプ",
-                (-1, 0): "右でジャンプ",
-                (1, 0): "左でジャンプ",
-            }[wave.gravity]
-        if any(beam.sweep for beam in wave.beams):
-            return "水色の糸は止まって回避"
-        if wave.finale:
-            if any(beam.spin for beam in wave.beams):
-                return "時計回りに移動"
-            return "最後までよけきる"
-        return (
-            "赤い線から離れる", "十字と斜めを交互に回避", "足場を渡る",
-            "反時計回りに移動", "赤い点を逆順に攻撃",
-            "白いビームは動いて回避", "砲口のない列に入る",
-        )[wave.pattern]
+            ink = THREAD if b.sweep else WHITE
+            # 光線の根元を口の中で絞る。
+            tip = (round(mx - b.dx * (slide + 3)), round(my - b.dy * (slide + 3)))
+            mx += 4 * b.dx
+            my += 4 * b.dy
+            r = b.radius
+            pg.draw.polygon(self.canvas, ink, [
+                tip, (mx - b.dy * r, my + b.dx * r), (mx + b.dy * r, my - b.dx * r),
+            ])
+        elif pose == 1:
+            self.star(round(mx), round(my), round(3 * charge), THREAD if b.sweep else RED)
 
     def heart(self, x, y, color):
         # 中央の白い縫い目が当たり判定の中心。
@@ -345,21 +297,19 @@ class Screen:
         self.box(x, y - 4, 1, 1, BLACK, 0)
         self.box(x - 1, y - 1, 3, 3, WHITE, 0)
 
-    def bridge(self, wave, x, y):
-        self.canvas.set_clip((x, y, wave.width, wave.height))
-        color = WHITE if wave.elapsed >= 1.15 else RED
-        base = y + wave.height - 1
-        for i in range(x + 2, x + wave.width, 7):
-            pg.draw.polygon(self.canvas, color, [(i - 2, base), (i, base - 11), (i + 2, base)])
-        for cx, cy in wave.platforms():
-            left, top = x + round(cx) - 22, y + cy
-            self.box(left, top, 45, 4, WHITE, 1)
-            self.box(left + 2, top - 1, 3, 6, WHITE, 0)
-            self.box(left + 40, top - 1, 3, 6, WHITE, 0)
-        self.canvas.set_clip(None)
+    def needle(self, n, x, y):
+        ink = THREAD if n.blue else WHITE
+        tip, cy = x + round(n.tip), y + n.y
+        tail = tip - n.direction * n.length
+        base = tip - n.direction * 8
+        pg.draw.line(self.canvas, ink, (tail, cy), (base, cy), 4)
+        pg.draw.polygon(self.canvas, ink, [(tip, cy), (base, cy - 3), (base, cy + 3)])
+        eye = tail + n.direction * 4
+        self.box(eye - 4, cy - 3, 9, 7, ink, 0)
+        self.box(eye - 2, cy - 1, 5, 3, BLACK, 0)
 
     def control_bar(self, x, y, gx, gy):
-        # 人形から離れた十字棒が、ハートの動きに合わせて壁の外を滑る。
+        # ハートの動きに合わせて十字棒が壁を滑る。
         for slope in (-1, 1):
             dx, dy = 21 * gy + 4 * gx * slope, -21 * gx + 4 * gy * slope
             ends = (x - dx, y - dy), (x + dx, y + dy)
@@ -367,19 +317,23 @@ class Screen:
             pg.draw.line(self.canvas, WHITE, *ends, 3)
         self.box(x - 1, y - 1, 3, 3, BLACK, 0)
 
-    def dodge(self, g):
+    def dodge(self, g, t):
         wave = g.wave
         w, h = wave.width, wave.height
-        x, y = 206 - w // 2, 119 - h // 2
-        self.box(x - 3, y - 3, w + 6, h + 6, RED if wave.contact else WHITE, 2)
-        if wave.bridge:
-            self.bridge(wave, x, y)
+        x, y = wave.origin
         for b in sorted(wave.beams, key=lambda beam: beam.active):
             self.beam(b, x, y, w, h)
+        self.box(x - 3, y - 3, w + 6, h + 6, RED if wave.contact else WHITE, 2)
+        if not wave.in_ring:
+            self.portrait(g, t)
         for b in wave.beams:
             self.muzzle(b, x, y)
+        if wave.in_ring:
+            self.portrait(g, t)
         self.canvas.set_clip((x, y, w, h))
         pulled = wave.gravity != (0, 0)
+        for needle in wave.needles:
+            self.needle(needle, x, y)
         for cx, top, bottom in wave.gates():
             sx = x + round(cx)
             for tip, edge, sign in ((top, 0, -1), (bottom, h, 1)):
@@ -396,12 +350,6 @@ class Screen:
             shade = 150 - i * 30
             color = (10, 30, shade) if pulled else (shade, 14, 20)
             self.star(round(x + tx), round(y + ty), 3 - i // 2, color)
-        if wave.target:
-            kx, ky = wave.target
-            color = GRAY if wave.lockout else YELLOW
-            for r, ink in ((8, BLACK), (6, color), (4 if wave.lockout else 3, BLACK)):
-                corners = [(x + kx + u, y + ky + v) for u, v in ((0, -r), (r, 0), (0, r), (-r, 0))]
-                pg.draw.polygon(self.canvas, ink, corners)
         px, py = round(x + wave.x), round(y + wave.y)
         self.canvas.set_clip(None)
         if pulled:
@@ -421,14 +369,7 @@ class Screen:
                     (sx, sy), (sx - gx * 4 - gy * 5, sy - gy * 4 - gx * 5)
                 ], 2)
         self.heart(px, py, BLUE if pulled else RED)
-        info = 360 if wave.bridge else 352
-        self.text(wave.name, info, 98, YELLOW if wave.finale else WHITE, True)
-        self.text(f"{max(0, wave.duration - wave.elapsed):.1f} s", info, 122, GRAY, True)
-        if wave.knots:
-            color = RED if wave.contact and wave.target else YELLOW
-            self.text("結び目", info, 151, color, True)
-            self.text(f"{wave.collected} / {len(wave.knots)}", info, 172, color, True)
-        self.status(g, 239)
+        self.status(g, 257 if wave.in_ring else 239)
 
     def choices(self, labels, position, y):
         for i, label in enumerate(labels):
@@ -504,27 +445,18 @@ class Screen:
         self.text(help_text, 200, 253, GRAY, True)
 
     def draw(self, g, t):
-        ok, back, menu = self.keys
         self.canvas.fill(BLACK)
-        self.portrait(g, t)
         if g.mode == "dodge":
-            self.dodge(g)
-            help_text = self.dodge_hint(g.wave)
-            if g.wave.knots and not g.wave.target:
-                help_text = "３つそろった　残りをよけきる"
-            elif g.wave.lockout and g.wave.gravity == (0, 0) and not any(b.sweep for b in g.wave.beams):
-                help_text = "結び目が黄色になったら取れる"
+            self.dodge(g, t)
         else:
+            self.portrait(g, t)
             self.panel(g)
-            help_text = f"左右 選択   {ok} 決定   {back} 戻る   {menu} 設定"
-            if g.mode == "result":
-                help_text = f"{ok} 回避開始    {self.dodge_hint(g.wave)}"
-            elif g.mode in ("untie", "release"):
-                name = PATTERNS[pattern_for(g.turn)] if g.mode == "untie" else "最後の糸"
-                help_text = f"{ok} 開始　 {back} 戻る　 次の攻撃　{name}"
-            elif g.mode == "end":
-                help_text = f"左右 選択    {ok} 決定"
-        self.text(help_text, 200, 261, GRAY, True)
+        if g.since_hit < 0.10:
+            # 最初の6フレームだけ揺らし、薄い赤を引く。
+            offsets = ((-2, 0), (1, 1), (-1, -1), (1, 0), (0, 1), (0, 0))
+            self.canvas.scroll(*offsets[min(5, int(g.since_hit * 60))])
+            red = round(24 * (1 - g.since_hit / 0.10))
+            self.canvas.fill((red, 0, 0), special_flags=pg.BLEND_RGB_ADD)
         return self.canvas
 
     def render(self, game, ctrl, t, exit_time):

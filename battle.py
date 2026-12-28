@@ -4,12 +4,10 @@ from attacks import STEP, Wave
 
 MAX_HP = 20
 ENEMY = "不気味な人形"
-ENEMY_HP = 80
+ENEMY_HP = 96
+ATTACKS = ("先制", "交差", "解", "連弾", "糸車", "巻き戻し", "青い糸", "大口径", "縫い針")
 FOOD = (("あめ玉", 8), ("炭酸水", 14))
-COMMANDS = ("攻撃", "行動", "道具", "解放")
-
-
-PARTS = ("左腕", "右腕", "胴体")
+COMMANDS = ("攻撃", "道具")
 
 
 class Battle:
@@ -17,14 +15,15 @@ class Battle:
         self.hp = MAX_HP
         self.enemy_hp = ENEMY_HP
         self.items = [1, 1]
-        self.links = self.turn = 0
+        self.turn = 0
         self.mode = "dodge"
-        self.command = 1
+        self.command = 0
         self.cursor = 0
         self.time = 0
-        self.wave = Wave(0)
+        self.wave = Wave("先制")
         self.pending = 0
         self.drain_time = 0
+        self.since_hit = 1.0
         self.damage = 0
         self.dodged = False
         self.ending = ""
@@ -34,9 +33,7 @@ class Battle:
 
     @property
     def phase(self):
-        # 糸をほどいても、人形を傷つけても、操り手がハートを狙うようになる。
-        damage = ENEMY_HP - self.enemy_hp
-        return min(3, max(self.links, damage // 20))
+        return min(3, (ENEMY_HP - self.enemy_hp) * 4 // ENEMY_HP)
 
     @property
     def options(self):
@@ -66,14 +63,19 @@ class Battle:
         self.sounds.append("move")
 
     def back(self):
-        if self.mode in ("untie", "eat", "aim", "release"):
+        if self.mode in ("eat", "aim"):
             self.switch("menu")
             self.sounds.append("move")
 
     def show_result(self, text, face=0):
         self.result = text
         self.face = face
-        self.wave = Wave(self.turn, self.phase, finale=self.enemy_hp == 0)
+        # 長引いたら連弾以降の攻撃を繰り返す。
+        index = self.turn
+        if index >= len(ATTACKS):
+            index = 3 + (index - 3) % (len(ATTACKS) - 3)
+        name = ATTACKS[index] if self.enemy_hp else "最後の糸"
+        self.wave = Wave(name, self.phase)
         self.switch("result")
 
     def finish(self, result, face):
@@ -84,24 +86,8 @@ class Battle:
         self.switch("end")
         self.sounds.append("lose" if self.hp == 0 else "chime")
 
-    def choose_command(self):
-        if self.command == 0:
-            self.switch("aim")
-        elif self.command == 1:
-            if self.links < len(PARTS):
-                self.switch("untie")
-            else:
-                self.command = 3
-        elif self.command == 2:
-            self.switch("eat")
-        elif self.links < len(PARTS):
-            self.sounds.append("no")
-            self.command = 1
-        else:
-            self.switch("release")
-
     def attack(self):
-        # 初撃は糸を引いてかわす
+        # 初撃だけはかわす
         if not self.dodged:
             self.dodged = True
             self.damage = 0
@@ -109,14 +95,11 @@ class Battle:
             return
         accuracy = 1 - abs(2 * self.marker - 1)
         self.damage = 4 + round(11 * accuracy)
-        previous = self.phase
         self.damage = min(self.enemy_hp, self.damage)
         self.enemy_hp -= self.damage
         self.sounds.append("hit")
-        if self.enemy_hp == 0:
-            self.show_result("人形から糸が外れた", 2)
-        elif self.phase > previous:
-            self.show_result(("左腕が下がった", "右腕が下がった", "糸が張りつめた")[self.phase - 1], 3)
+        if not self.enemy_hp:
+            self.show_result("人形の動きが止まった", 2)
         else:
             self.show_result(f"{ENEMY}に {self.damage} ダメージ", 3)
 
@@ -135,12 +118,7 @@ class Battle:
             return
         self.sounds.append("select")
         if self.mode == "menu":
-            self.choose_command()
-        elif self.mode in ("untie", "release"):
-            self.wave = Wave(
-                self.turn, self.phase, untie=self.mode == "untie", finale=self.mode == "release"
-            )
-            self.switch("dodge")
+            self.switch("aim" if self.command == 0 else "eat")
         elif self.mode == "eat":
             self.eat()
         elif self.mode == "aim":
@@ -152,6 +130,7 @@ class Battle:
 
     def step(self, dx=0, dy=0, slow=False):
         self.time += STEP
+        self.since_hit += STEP
         if self.pending and self.mode != "end":
             self.drain_time += STEP
             if self.drain_time >= 0.38:
@@ -167,6 +146,8 @@ class Battle:
             if self.wave.contact == 1:
                 self.hp -= 1
                 self.sounds.append("hurt")
+                if self.since_hit >= 0.40:
+                    self.since_hit = 0
             else:
                 if not self.pending:
                     self.drain_time = 0
@@ -178,18 +159,8 @@ class Battle:
         if round(self.wave.elapsed / STEP) >= round(self.wave.duration / STEP):
             self.turn += 1
             if self.wave.finale:
-                self.finish("勝利" if self.enemy_hp == 0 else "解放", 2)
+                self.finish("勝利", 2)
                 return
             self.result = ""
-            if self.wave.knots:
-                part = PARTS[self.links]
-                if self.wave.collected == len(self.wave.knots):
-                    self.links += 1
-                    self.result = f"{part}の糸がほどけた"
-                    self.sounds.append("chime")
-                else:
-                    self.result = f"{part}の糸はほどけなかった"
-                    self.sounds.append("no")
             self.switch("menu")
-            self.face = 2 if self.links == len(PARTS) else 0
-            self.command = 3 if self.links == len(PARTS) else 1
+            self.face = self.command = 0

@@ -6,21 +6,25 @@ from math import cos, hypot, pi, sin
 WIDTH = HEIGHT = 144
 CENTER = WIDTH / 2
 DURATION = 5.6
+SHIFT_DURATION = 8.4
 GATE_TIME = 3.8
 FINAL_DURATION = GATE_TIME + 11.2
 STEP = 1 / 120
-PATTERNS = ("先制", "交差", "糸渡り", "糸車", "巻き戻し", "青い糸", "大口径")
 
-# 各弾幕の切れ目を通って順に拾えるよう、出現位置を固定する。
-KNOTS = (
-    ((42, 134), (108, 126), (54, 48)),
-    ((34, 34), (110, 72), (34, 110)),
-    ((147, 50), (94, 66), (151, 48)),
-    ((72, 38), (38, 72), (96, 96)),
-    ((112, 44), (64, 112), (28, 44)),
-    ((42, 100), (106, 42), (40, 44)),
-    ((54, 38), (92, 90), (52, 46)),
-)
+
+@dataclass
+class Needle:
+    tip: float
+    y: float
+    direction: int
+    blue: bool = False
+    length: int = 36
+
+    def hits(self, x, y, moving=True):
+        if self.blue and not moving:
+            return False
+        along = (self.tip - x) * self.direction
+        return -2 <= along <= self.length + 2 and abs(self.y - y) <= 4
 
 
 @dataclass
@@ -35,6 +39,8 @@ class Beam:
     age: float = 0
     spin: float = 0
     sweep: int = 0
+    radial: bool = False
+    plush: str = "rabbit"
 
     def __post_init__(self):
         length = hypot(self.x - self.sx, self.y - self.sy)
@@ -77,60 +83,86 @@ class Beam:
         return distance < self.radius + 2
 
 
-def pattern_for(turn):
-    # 長期戦になっても序盤の攻撃には戻さない。
-    if turn < len(PATTERNS):
-        return turn
-    return 3 + (turn - 3) % (len(PATTERNS) - 3)
-
-
 class Wave:
-    def __init__(self, turn, phase=0, *, untie=False, finale=False):
-        self.pattern = pattern_for(turn)
-        self.finale = finale
-        self.name = "最後の糸" if finale else PATTERNS[self.pattern]
-        self.duration = FINAL_DURATION if finale else DURATION
-        self.knots = KNOTS[self.pattern] if untie else ()
-        self.collected = 0
-        self.lockout = 0
-        self.phase = 3 if finale else phase
-        self.bridge = not finale and self.pattern == 2
-        self.width, self.height = (218, 100) if self.bridge else (WIDTH, HEIGHT)
+    def __init__(self, name, phase=0):
+        self.name = name
+        self.phase = phase
+        self.finale = name == "最後の糸"
+        self.shifting = name == "解"
+        self.duration = FINAL_DURATION if self.finale else DURATION
+        self.attack = {
+            "先制": self.opening, "縫い針": self.stitches, "解": self.crossing,
+            "連弾": self.volley, "糸車": self.wheel,
+            "交差": self.cross, "大口径": self.heavy,
+            "巻き戻し": self.rewind, "青い糸": self.thread, "最後の糸": self.last_string,
+        }[name]
+        self.width, self.height = (218, 100) if self.shifting else (WIDTH, HEIGHT)
+        self.in_ring = False
+        self.center_x = 206
+        if self.shifting:
+            self.duration = SHIFT_DURATION
         self.x, self.y = self.width / 2, self.height / 2
         self.gravity = (0, 0)
         self.velocity = 0
         self.jump_held = False
         self.buffer = 0
         self.grounded = False
-        self.riding = False
-        if finale or self.pattern in (0, 2):
+        if self.finale or name in ("先制", "解", "縫い針"):
             self.pull(0, 1)
         self.beams = []
+        self.needles = []
         self.elapsed = 0
         self.contact = 0
-        self.next_spawn = 0.35 if turn == 0 else 0.22
-        if finale:
+        self.next_spawn = 0.35 if name == "先制" else 0.22
+        if self.finale:
             self.next_spawn = GATE_TIME + 0.22
         self.index = 0
         self.trail = []
+        if name == "連弾":
+            self.set_ring(True)
         self.path = []
         self.sounds = []
 
     def pull(self, gx, gy):
         self.gravity = gx, gy
         self.velocity = 280 if gx or gy else 0
-        self.grounded = self.riding = self.jump_held = False
+        self.grounded = self.jump_held = False
         self.buffer = 0
 
     @property
-    def belt_speed(self):
-        return 62 + 5 * self.phase
+    def origin(self):
+        cy = 134 if self.in_ring else 119
+        return self.center_x - self.width // 2, cy - self.height // 2
 
-    def platforms(self):
-        for i in range(-1, 8):
-            x = self.width / 2 + 12 + i * 76 - self.elapsed * self.belt_speed
-            if -24 < x < self.width + 24:
-                yield x, (74, 52, 70, 42)[i % 4]
+    def set_ring(self, enabled):
+        # 中心からの距離を保ったまま連弾用の枠に切り替える。
+        self.in_ring = enabled
+        side = 96 if enabled else WIDTH
+        offset = (side - self.width) / 2
+        self.width = self.height = side
+        self.center_x = 200 if enabled else 206
+        self.x = min(side - 4, max(4, self.x + offset))
+        self.y = min(side - 4, max(4, self.y + offset))
+        self.trail.clear()
+
+    def shift_box(self):
+        def ease(start, end):
+            t = min(1, max(0, (self.elapsed - start) / (end - start)))
+            return t * t * (3 - 2 * t)
+
+        left, top = self.origin
+        shrink = ease(2.65, 3.20)
+        slide = ease(4.08, 4.72)
+        expand = ease(5.64, 6.20)
+        self.width = 218 - 2 * round(67 * (shrink - expand))
+        self.height = 100 - 2 * round(8 * (shrink - expand))
+        self.center_x = 206 + round(-42 * shrink + 84 * slide - 42 * expand)
+        # 空中のハートは画面上の位置を保ち、動く壁が追いついたときだけ押す。
+        ox, oy = self.origin
+        if (left, top) != (ox, oy):
+            self.x += left - ox
+            self.y += top - oy
+            self.trail = [(x + left - ox, y + top - oy) for x, y in self.trail]
 
     def gates(self):
         # 横切る針のすき間。高いジャンプ、着地、低いジャンプを使い分ける。
@@ -158,25 +190,14 @@ class Wave:
             if self.grounded and self.buffer > 0:
                 self.velocity = -375
                 self.buffer = 0
-                self.riding = False
                 self.sounds.append("jump")
             self.buffer = max(0, self.buffer - STEP)
             if not jump and self.velocity < -210:
                 self.velocity = -210
             self.velocity = min(550, self.velocity + 1120 * STEP)
-            old_y = self.y
             self.x += (gx * self.velocity if gx else dx * speed) * STEP
             self.y += (gy * self.velocity if gy else dy * speed) * STEP
-            if self.riding:
-                self.x -= self.belt_speed * STEP
-            self.riding = False
-            if self.bridge and self.velocity >= 0:
-                for x, y in self.platforms():
-                    if abs(x - self.x) <= 23 and old_y <= y - 4 <= self.y:
-                        self.y = y - 4
-                        self.riding = True
-                        break
-            self.grounded = self.riding or (
+            self.grounded = (
                 (gx == 1 and self.x >= self.width - 4)
                 or (gx == -1 and self.x <= 4)
                 or (gy == 1 and self.y >= self.height - 4)
@@ -187,11 +208,20 @@ class Wave:
         self.x = min(self.width - 4, max(4, self.x))
         self.y = min(self.height - 4, max(4, self.y))
 
-    def aim(self, sx, sy, x, y, width=13, delay=0.55, hold=0.24, *, spin=0, sweep=0):
+    def aim(self, sx, sy, x, y, width=13, delay=0.55, hold=0.24, *, spin=0, sweep=0, radial=False):
+        if radial or spin:
+            plush = "owl"
+        elif width >= 24:
+            plush = "bear"
+        else:
+            plush = "rabbit"
         width += self.phase
         delay *= (1.0, 0.94, 0.87, 0.80)[self.phase]
         if self.elapsed + delay + 0.12 <= self.duration:
-            self.beams.append(Beam(sx, sy, x, y, width, delay, hold, spin=spin, sweep=sweep))
+            self.beams.append(Beam(
+                sx, sy, x, y, width, delay, hold,
+                spin=spin, sweep=sweep, radial=radial, plush=plush,
+            ))
 
     def axis(self, side, width, delay, hold=0.24):
         # 予告を出した瞬間の位置を狙う。発射後は追尾しない。
@@ -217,8 +247,42 @@ class Wave:
         return 0.46
 
     def crossing(self, i):
-        self.axis(1, 20, 0.66 if i == 0 else 0.51, 0.28)
-        return 1.08
+        # 床 → 左壁 → 右壁 → 床。壁が止まってからビームを撃つ。
+        if i < 3:
+            side, y = ((-1, 94), (1, 48), (1, 94))[i]
+            self.shoot_needle(side, y)
+            return (0.46, 0.60, 1.38)[i]
+        if i == 3:
+            self.pull(-1, 0)
+            return 0.52
+        if i == 4:
+            self.aim(6, -7, 6, 40, 22, 0.58, 0.22)
+            return 0.90
+        if i == 5:
+            self.pull(1, 0)
+            return 0.58
+        if i == 6:
+            self.aim(self.width - 6, -7, self.width - 6, 40, 22, 0.63, 0.22)
+            return 0.98
+        if i == 7:
+            self.pull(0, 1)
+            return 0.60
+        if i < 11:
+            side, y = ((1, 94), (-1, 57), (-1, 94))[i - 8]
+            self.shoot_needle(side, y)
+            return 0.48
+        return self.duration
+
+    def stitches(self, i):
+        # 白の直後に水色が来る組は、着地してから動かずにやり過ごせる。
+        if i >= 6:
+            return self.duration
+        self.shoot_needle(1 if i % 2 else -1, 138, blue=i in (1, 4))
+        return 0.86
+
+    def shoot_needle(self, direction, y, blue=False):
+        self.needles.append(Needle(0 if direction > 0 else self.width, y, direction, blue))
+        self.sounds.append("charge")
 
     def cross(self, i):
         # 十字は四隅、斜めは辺の中央が安全。四方の砲口が同時に開く。
@@ -247,6 +311,15 @@ class Wave:
             self.axis(0, 26, 0.43)
             self.axis(3, 26, 0.43)
         return 0.42
+
+    def volley(self, i, reverse=False):
+        # 砲口を円周に沿って一つずつ出す。直前の光線が残るうちに次を撃つ。
+        angle = i * pi / 10 * (1 if reverse else -1)
+        cx, cy = self.width / 2, self.height / 2
+        sx, sy = cx - 96 * cos(angle), cy - 96 * sin(angle)
+        delay = 0.46 if reverse else 0.53
+        self.aim(sx, sy, cx, cy, 10, delay, 0.55, radial=True)
+        return max(0.12, 0.185 - 0.002 * i)
 
     def wheel(self, i):
         if i == 0:
@@ -279,7 +352,7 @@ class Wave:
         return 0.87
 
     def last_string(self, i):
-        # 十字と斜め → 水色の糸 → 逆回転しながら狙撃 → 壁と天井に引っ張る。
+        # 十字と斜め → 水色の糸 → 逆回転の連弾 → 壁と天井に引っ張る。
         if i == 0:
             self.pull(0, 0)
         if i < 3:
@@ -287,44 +360,26 @@ class Wave:
         if i < 6:
             return self.thread(i - 3)
         if i == 6:
-            self.aim(-7, CENTER, CENTER, CENTER, 14, 0.65, 3.2, spin=-pi * 3.6)
-            return 0.88
-        if i < 11:
-            self.axis(i % 4, 15, 0.46, 0.18)
-            return 0.74
-        if i == 11:
+            self.set_ring(True)
+        if i < 24:
+            self.volley(i - 6, reverse=True)
+            return 1.13 if i == 23 else 0.15
+        if i == 24:
+            self.set_ring(False)
             self.pull(-1, 0)
             self.aim(7, -7, 7, CENTER, 28, 0.72, 0.19)
-        elif i == 12:
+        elif i == 25:
             self.pull(1, 0)
             self.aim(137, -7, 137, CENTER, 28, 0.72, 0.19)
-        elif i == 13:
+        elif i == 26:
             self.pull(0, -1)
             self.aim(-7, 7, CENTER, 7, 28, 0.72, 0.19)
         return 0.94
 
-    @property
-    def target(self):
-        if self.collected < len(self.knots):
-            return self.knots[self.collected]
-        return None
-
-    def collect(self):
-        self.lockout = max(0, self.lockout - STEP)
-        if self.contact == 1 and self.target and self.collected:
-            self.collected -= 1
-            self.lockout = 0.30
-        if self.contact or self.lockout or not self.target:
-            return
-        x, y = self.target
-        if hypot(self.x - x, self.y - y) <= 10 - 0.7 * self.phase:
-            self.collected += 1
-            # まとめて拾えないように、次の結び目は弾幕の途中で開く。
-            self.lockout = max(0, self.collected * 1.45 - self.elapsed) if self.target else 0
-            self.sounds.append("chime")
-
     def step(self, dx, dy, slow=False):
         self.elapsed += STEP
+        if self.shifting:
+            self.shift_box()
         old = self.x, self.y
         if round(self.elapsed / STEP) % 4 == 0:
             self.trail = [old] + self.trail[:4]
@@ -332,12 +387,7 @@ class Wave:
 
         if self.elapsed >= self.next_spawn:
             count = len(self.beams)
-            spawn = (
-                self.opening, self.cross, self.crossing, self.wheel,
-                self.rewind, self.thread, self.heavy,
-            )
-            attack = self.last_string if self.finale else spawn[self.pattern]
-            delay = attack(self.index)
+            delay = self.attack(self.index)
             if len(self.beams) > count:
                 self.sounds.append("charge")
             self.next_spawn += delay
@@ -351,16 +401,18 @@ class Wave:
         if fired:
             self.sounds.append("beam")
         self.beams = [beam for beam in self.beams if not beam.finished]
+        if self.needles:
+            for needle in self.needles:
+                needle.tip += needle.direction * (194 + self.phase * 9) * STEP
+            self.needles = [n for n in self.needles if -n.length < n.tip < self.width + n.length]
 
         # 接触中だけ連続で削る。交差点に重なっても一度に二重には引かない。
         moving = old != (self.x, self.y)
-        needles = self.bridge and self.elapsed >= 1.15 and self.y >= self.height - 14
+        needles = any(n.hits(self.x, self.y, moving) for n in self.needles)
         gate = any(
             abs(self.x - x) < 5 and not top + 2 < self.y < bottom - 2
             for x, top, bottom in self.gates()
         )
         touching = needles or gate or any(b.hits(self.x, self.y, moving) for b in self.beams)
         self.contact = self.contact + 1 if touching else 0
-        if self.knots:
-            self.collect()
         return touching and (self.contact - 1) % (11 - self.phase) == 0

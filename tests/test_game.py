@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 
 import pygame as pg
 
-from attacks import DURATION, FINAL_DURATION, STEP, Beam, Wave
-from battle import ENEMY_HP, MAX_HP, Battle
+from attacks import DURATION, FINAL_DURATION, STEP, Beam, Needle, Wave
+from battle import ATTACKS, ENEMY_HP, MAX_HP, Battle
 from controls import Controls
 from game import OPENINGS, Game
 
@@ -29,7 +29,7 @@ class GameTest(unittest.TestCase):
         self.assertEqual(game.mode, "battle")
         self.assertEqual(game.battle.mode, "dodge")
         self.assertEqual(game.battle.hp, MAX_HP)
-        self.assertEqual(game.battle.links, 0)
+        self.assertEqual(game.battle.enemy_hp, ENEMY_HP)
 
     def test_advance_opening(self):
         game = Game(self.path)
@@ -63,16 +63,15 @@ class GameTest(unittest.TestCase):
         self.assertEqual(Game(self.path).opening, OPENINGS[0])
 
     def test_new_fight_resets_opening(self):
-        for ending in ("勝利", "解放"):
-            game = Game(self.path)
-            game.reset(opening_index=2)
-            game.battle.links = 3
-            game.back()
-            game.battle.finish(ending, 1)
-            self.assertEqual(game.battle.options, ("もう一度", "おわる"))
-            game.confirm()
-            self.assertEqual(game.opening, OPENINGS[0])
-            self.assertEqual(game.battle.phase, 0)
+        game = Game(self.path)
+        game.reset(opening_index=2)
+        game.battle.enemy_hp = 0
+        game.back()
+        game.battle.finish("勝利", 2)
+        self.assertEqual(game.battle.options, ("もう一度", "おわる"))
+        game.confirm()
+        self.assertEqual(game.opening, OPENINGS[0])
+        self.assertEqual(game.battle.phase, 0)
 
     def test_exit_after_defeat(self):
         game = Game(self.path)
@@ -152,86 +151,25 @@ class BattleTest(unittest.TestCase):
         game.confirm()
         game.back()
         self.assertEqual(game.mode, "dodge")
-        self.assertEqual(game.wave.pattern, 0)
+        self.assertEqual(game.wave.name, "先制")
 
-    def test_release(self):
+    def test_commands(self):
         game = self.after_opening()
-        game.command = 3
-        game.confirm()
-        self.assertEqual(game.mode, "menu")
-        for count in range(3):
+        self.assertEqual(game.options, ("攻撃", "道具"))
+        for mode in ("aim", "eat", "aim"):
             game.confirm()
-            self.assertEqual(game.mode, "untie")
-            game.confirm()
-            self.assertEqual(game.mode, "dodge")
-            self.assertEqual(game.links, count)
-            for _ in range(3):
-                game.wave.x, game.wave.y = game.wave.target
-                game.wave.lockout = 0
-                game.wave.collect()
-            self.assertIsNone(game.wave.target)
-            game.confirm()
-            self.assertEqual(game.links, count)
-            game.wave.elapsed = DURATION - STEP / 2
-            game.step()
-            self.assertEqual(game.phase, count + 1)
-        self.assertEqual(game.links, 3)
-        game.confirm()
-        self.assertEqual(game.mode, "release")
-        game.back()
-        self.assertEqual(game.mode, "menu")
-        game.confirm()
-        game.confirm()
-        self.assertTrue(game.wave.finale)
-        game.wave.elapsed = DURATION
-        game.confirm()
-        game.step()
-        self.assertEqual(game.mode, "dodge")
-        game.wave.elapsed = FINAL_DURATION - STEP / 2
-        game.step()
-        self.assertEqual(game.ending, "解放")
-
-    def test_unfinished_string(self):
-        game = self.after_opening()
-        game.links = 1
-        game.confirm()
-        self.assertEqual(game.mode, "untie")
-        game.confirm()
-        game.wave.collected = 2
-        game.wave.elapsed = DURATION - STEP / 2
-        game.step()
-        self.assertEqual(game.links, 1)
-        self.assertEqual(game.mode, "menu")
-        self.assertIn("ほどけなかった", game.result)
-
-    def test_hit_drops_only_one_knot_per_contact(self):
-        wave = Wave(1, untie=True)
-        wave.collected = 2
-        wave.beams.append(Beam(-7, 72, 72, 72, 12, 0))
-        for _ in range(20):
-            wave.step(0, 0)
-        self.assertEqual(wave.collected, 1)
-        wave.collected = 3
-        wave.contact = 0
-        wave.step(0, 0)
-        self.assertEqual(wave.collected, 3)
-
-    def test_knot_must_light_up(self):
-        wave = Wave(1, untie=True)
-        wave.x, wave.y = wave.target
-        wave.step(0, 0)
-        wave.x, wave.y = wave.target
-        wave.step(0, 0)
-        self.assertEqual(wave.collected, 1)
-        wave.lockout = STEP / 2
-        wave.step(0, 0)
-        self.assertEqual(wave.collected, 2)
+            self.assertEqual(game.mode, mode)
+            game.back()
+            self.assertEqual(game.mode, "menu")
+            game.move(1)
 
     def test_finale_can_be_lost(self):
         game = self.after_opening()
-        game.links = 3
-        game.command = 3
+        game.dodged = True
+        game.enemy_hp = 1
         game.confirm()
+        game.confirm()
+        self.assertTrue(game.wave.finale)
         game.confirm()
         game.hp = 1
         for _ in range(160):
@@ -240,14 +178,14 @@ class BattleTest(unittest.TestCase):
 
     def test_attack(self):
         game = self.after_opening()
-        for damage in (0, 15, 30, 45, 60, 75, ENEMY_HP):
+        for damage in (0, 15, 30, 45, 60, 75, 90, ENEMY_HP):
             game.switch("menu")
             game.command = 0
             game.confirm()
             game.time = (1.16 - game.phase * 0.1) / 2
             game.confirm()
             self.assertEqual(game.enemy_hp, ENEMY_HP - damage)
-            self.assertEqual(game.phase, min(3, damage // 20))
+            self.assertEqual(game.phase, min(3, damage // 24))
             self.assertEqual(game.wave.phase, game.phase)
         self.assertEqual(game.ending, "")
         self.assertTrue(game.wave.finale)
@@ -259,8 +197,8 @@ class BattleTest(unittest.TestCase):
     def test_progress_changes_pressure_without_reset_on_heal(self):
         game = self.after_opening()
         warnings = []
-        for unlocked in range(4):
-            game.links = unlocked
+        for phase in range(4):
+            game.enemy_hp = ENEMY_HP - phase * 24
             game.show_result("")
             game.wave.axis(0, 15, 0.6)
             warnings.append(game.wave.beams[0].warning)
@@ -268,11 +206,17 @@ class BattleTest(unittest.TestCase):
         game.hp = 4
         game.eat()
         self.assertEqual(game.wave.phase, 3)
-        self.assertTrue(all(Wave(i).pattern >= 3 for i in range(7, 22)))
+        for i in range(1, 22):
+            game.turn = i
+            game.show_result("")
+            if i < len(ATTACKS):
+                self.assertEqual(game.wave.name, ATTACKS[i])
+            else:
+                self.assertIn(game.wave.name, ATTACKS[3:])
 
     def test_heal(self):
         g = self.after_opening()
-        g.command = 2
+        g.command = 1
         g.confirm()
         g.confirm()
         self.assertEqual(g.items, [1, 1])
@@ -300,7 +244,7 @@ class BattleTest(unittest.TestCase):
 class GravityTest(unittest.TestCase):
     def test_pull_and_jump_in_each_direction(self):
         for gx, gy in ((0, 1), (-1, 0), (1, 0), (0, -1)):
-            w = Wave(1)
+            w = Wave("交差")
             w.pull(gx, gy)
             for _ in range(40):
                 w.move(0, 0, False)
@@ -317,7 +261,7 @@ class GravityTest(unittest.TestCase):
     def test_short_and_long_jump(self):
         peaks = []
         for hold in (3, 45):
-            w = Wave(0)
+            w = Wave("先制")
             for _ in range(40):
                 w.move(0, 0, False)
             heights = []
@@ -327,20 +271,63 @@ class GravityTest(unittest.TestCase):
             peaks.append(min(heights))
         self.assertGreater(peaks[0] - peaks[1], 25)
 
-    def test_platform_carries_player_and_allows_jump(self):
-        w = Wave(2)
-        for _ in range(15):
-            w.step(0, 0)
-        self.assertTrue(w.riding)
-        x, y = w.x, w.y
-        w.step(0, 0)
-        self.assertLess(w.x, x)
-        w.step(0, -1)
-        self.assertFalse(w.riding)
-        self.assertLess(w.y, y)
+    def test_side_needles_hit_in_both_directions(self):
+        for direction in (-1, 1):
+            needle = Needle(100, 50, direction)
+            self.assertTrue(needle.hits(100, 50))
+            self.assertTrue(needle.hits(100 - direction * 30, 50))
+            self.assertFalse(needle.hits(100 + direction * 12, 50))
+            self.assertFalse(needle.hits(100, 57))
+
+    def test_blue_needle_only_hits_when_moving(self):
+        w = Wave("縫い針")
+        w.stitches(1)
+        needle = w.needles[0]
+        self.assertFalse(needle.hits(needle.tip, needle.y, moving=False))
+        self.assertTrue(needle.hits(needle.tip, needle.y, moving=True))
+
+    def test_side_attack_does_not_carry_player(self):
+        w = Wave("解")
+        self.assertEqual(w.name, "解")
+        x = w.x
+        hits = sum(w.step(0, 0) for _ in range(145))
+        self.assertGreater(hits, 0)
+        self.assertEqual(w.x, x)
+        self.assertEqual(w.y, w.height - 4)
+
+    def test_moving_arena_and_side_gravity(self):
+        for phase in range(4):
+            w = Wave("解", phase)
+            start = (w.width, w.height, w.center_x)
+            seen = [w.gravity]
+            walls = []
+            for _ in range(round(w.duration / STEP)):
+                w.step(0, 0)
+                if w.gravity != seen[-1]:
+                    seen.append(w.gravity)
+                self.assertTrue(4 <= w.x <= w.width - 4)
+                self.assertTrue(4 <= w.y <= w.height - 4)
+                if w.gravity[0] and w.grounded:
+                    self.assertEqual(w.x, 4 if w.gravity[0] < 0 else w.width - 4)
+                    walls.append((w.width, w.height, w.center_x))
+            self.assertEqual(seen, [(0, 1), (-1, 0), (1, 0), (0, 1)])
+            self.assertIn((84, 84, 164), walls)
+            self.assertIn((84, 84, 248), walls)
+            self.assertEqual((w.width, w.height, w.center_x), start)
+
+    def test_hit_effect_does_not_repeat_for_continuous_damage(self):
+        g = Battle()
+        g.wave = Wave("交差")
+        g.wave.beams.append(Beam(-7, 72, 72, 72, 10, 0, hold=0.7))
+        g.step()
+        self.assertEqual(g.since_hit, 0)
+        for _ in range(60):
+            g.step()
+        self.assertAlmostEqual(g.since_hit, 0.5)
+        self.assertGreater(g.pending, 0)
 
     def test_free_movement_returns(self):
-        w = Wave(0)
+        w = Wave("先制")
         for _ in range(270):
             w.step(0, 0)
         self.assertEqual(w.gravity, (0, 0))
@@ -350,7 +337,7 @@ class GravityTest(unittest.TestCase):
         self.assertAlmostEqual(w.y, y - 133 * STEP)
 
     def test_finale_gravity_order(self):
-        w = Wave(4, finale=True)
+        w = Wave("最後の糸", 3)
         seen = [w.gravity]
         while w.elapsed < w.duration:
             w.step(0, 0)
@@ -378,7 +365,7 @@ class BeamTest(unittest.TestCase):
 
     def test_sustained_damage(self):
         g = Battle()
-        g.wave = Wave(1)
+        g.wave = Wave("交差")
         g.wave.beams.append(Beam(-7, 72, 72, 72, 10, 0, hold=0.3))
         for _ in range(12):
             g.step()
@@ -390,7 +377,7 @@ class BeamTest(unittest.TestCase):
 
     def test_cross_gaps(self):
         for i in (0, 1):
-            w = Wave(1)
+            w = Wave("交差")
             w.cross(i)
             for b in w.beams:
                 b.age = b.warning
@@ -398,7 +385,7 @@ class BeamTest(unittest.TestCase):
             self.assertEqual(any(b.hits(72, 30) for b in w.beams), not i)
 
     def test_thread(self):
-        w = Wave(5)
+        w = Wave("青い糸")
         w.thread(0)
         b = w.beams[0]
         b.age = b.warning + b.hold / 2
@@ -407,7 +394,7 @@ class BeamTest(unittest.TestCase):
         self.assertTrue(b.hits(72, 72, moving=True))
 
     def test_wheel(self):
-        w = Wave(3)
+        w = Wave("糸車")
         w.wheel(0)
         b = w.beams[0]
         b.age = b.warning
@@ -419,7 +406,7 @@ class BeamTest(unittest.TestCase):
         self.assertLess(b.dy, 0)
 
     def test_rewind(self):
-        w = Wave(4)
+        w = Wave("巻き戻し")
         for i in range(5):
             w.x += 10
             w.rewind(i)
@@ -429,8 +416,44 @@ class BeamTest(unittest.TestCase):
             self.assertEqual((w.beams[-1].x, w.beams[-1].y), target)
         self.assertEqual(w.path, [])
 
+    def test_plush_attacks(self):
+        for name, kind in (("糸車", "owl"), ("交差", "bear"), ("巻き戻し", "rabbit")):
+            w = Wave(name)
+            w.attack(0)
+            self.assertEqual(w.beams[0].plush, kind)
+
+    def test_volley_moves_between_shots(self):
+        w = Wave("連弾", 1)
+        shots, overlap = [], 0
+        for _ in range(round(w.duration / STEP)):
+            w.step(0, 0)
+            firing = [b for b in w.beams if b.active]
+            overlap = max(overlap, len(firing))
+            for b in firing:
+                self.assertTrue(b.hits(w.width / 2, w.height / 2))
+                if b.age - STEP < b.warning:
+                    shots.append((b.sx, b.sy))
+        self.assertGreaterEqual(overlap, 3)
+        self.assertGreater(len(shots), 20)
+        self.assertGreater(shots[1][1], shots[0][1])
+        self.assertAlmostEqual(shots[0][0], shots[20][0])
+        self.assertAlmostEqual(shots[0][1], shots[20][1])
+
+    def test_finale_reverses_volley(self):
+        w = Wave("最後の糸", 3)
+        shots = []
+        for _ in range(round(w.duration / STEP)):
+            w.step(1, 1)
+            self.assertTrue(4 <= w.x <= w.width - 4 and 4 <= w.y <= w.height - 4)
+            for b in w.beams:
+                if b.radial and b.age == STEP:
+                    self.assertTrue(w.in_ring)
+                    shots.append(b.sy)
+        self.assertLess(shots[1], shots[0])
+        self.assertFalse(w.in_ring)
+
     def test_aim_is_fixed(self):
-        w = Wave(0)
+        w = Wave("先制")
         w.opening(0)
         x = w.beams[0].x
         for _ in range(60):
