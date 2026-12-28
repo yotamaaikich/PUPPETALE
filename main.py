@@ -26,6 +26,7 @@ class Audio:
             ("chime", 1100, 400, 0.16),
             ("hit", 300, 43, 0.23),
             ("hurt", 160, 32, 0.15),
+            ("jump", 240, 735, 0.11),
             ("lose", 200, 35, 0.65),
             ("charge", 170, 1050, 0.27),
             ("beam", 710, 52, 0.31),
@@ -37,7 +38,7 @@ class Audio:
             count = int(rate * length)
             for i in range(count):
                 phase += (freq + (end - freq) * i / count) / rate
-                level = 600 if name == "charge" else 1400 if name == "beam" else 1900
+                level = 600 if name in ("charge", "jump") else 1400 if name == "beam" else 1900
                 tone = 1 if sin(tau * phase) > 0 else -1
                 if name == "beam":
                     tone = sin(tau * phase) + 0.65 * sin(tau * phase * 0.49)

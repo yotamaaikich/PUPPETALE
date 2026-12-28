@@ -36,10 +36,6 @@ KANA = (
     "パピプペポョァィゥォ",
 )
 LATIN = ("ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789!?-_")
-SPECIAL = {
-    "ゼロ": "高難度で始めますか？",
-    "ZERO": "高難度で始めますか？",
-}
 
 
 def save_path():
@@ -61,6 +57,7 @@ class Game:
     def __init__(self, path):
         self.path = path
         self.data = load(path)
+        self.data.pop("hard", None)
         self.error = False
         self.name = ""
         self.grid = KANA
@@ -69,7 +66,7 @@ class Game:
         self.mode = "opening"
         self.opening_index = 0
         self.opening_time = 0.0
-        self.battle = Battle(bool(self.data.get("hard", False)))
+        self.battle = Battle()
 
     @property
     def opening(self):
@@ -89,14 +86,11 @@ class Game:
         except OSError:
             self.error = True
 
-    def reset(self, hard=None, *, opening_index=0):
-        if hard is None:
-            hard = self.battle.hard
-        self.data["hard"] = hard
+    def reset(self, *, opening_index=0):
         self.mode = "opening"
         self.opening_index = opening_index
         self.opening_time = 0.0
-        self.battle = Battle(hard)
+        self.battle = Battle()
         self.save()
 
     def retry(self):
@@ -167,8 +161,6 @@ class Game:
             self.battle.confirm()
             if self.battle.mode == "quit":
                 self.mode = "quit"
-            elif self.battle.mode == "restart":
-                self.reset(not self.battle.hard)
             elif self.battle.mode == "retry":
                 self.retry()
         elif self.mode == "name":
@@ -179,7 +171,7 @@ class Game:
                 self.mode = "name"
             else:
                 self.data["player"] = self.name
-                self.reset(self.name in ("ゼロ", "ZERO"))
+                self.reset()
 
     def step(self, dx, dy, slow):
         if self.mode == "opening":
