@@ -5,6 +5,7 @@ import pygame as pg
 ACTIONS = ("up", "down", "left", "right", "ok", "back", "menu")
 LABELS = ("上", "下", "左", "右", "決定", "戻る", "メニュー")
 DEFAULT = [pg.K_UP, pg.K_DOWN, pg.K_LEFT, pg.K_RIGHT, pg.K_z, pg.K_x, pg.K_c]
+WASD = (pg.K_w, pg.K_s, pg.K_a, pg.K_d)  # 上、下、左、右
 PAD = [11, 12, 13, 14, 0, 1, 7]
 ALTERNATE = {
     pg.K_RETURN: "ok",
@@ -16,7 +17,10 @@ ALTERNATE = {
     pg.K_RCTRL: "menu",
 }
 SYSTEM = (pg.K_ESCAPE, pg.K_F4, pg.K_m, pg.K_F1)
-LETTER_KEYS = {pg.KSCAN_Z: pg.K_z, pg.KSCAN_X: pg.K_x, pg.KSCAN_C: pg.K_c}
+LETTER_KEYS = {
+    pg.KSCAN_Z: pg.K_z, pg.KSCAN_X: pg.K_x, pg.KSCAN_C: pg.K_c,
+    pg.KSCAN_W: pg.K_w, pg.KSCAN_A: pg.K_a, pg.KSCAN_S: pg.K_s, pg.KSCAN_D: pg.K_d,
+}
 
 
 class Controls:
@@ -129,6 +133,13 @@ class Controls:
         self.save()
         self.waiting = False
 
+    def keys_for(self, index):
+        # WASDを別の操作に割り当てている場合は、その設定を優先する。
+        primary = self.keys[index]
+        if index < len(WASD) and WASD[index] not in self.keys:
+            return primary, WASD[index]
+        return (primary,)
+
     def event(self, e):
         if e.type == pg.JOYDEVICEADDED:
             self.connect(e.device_index)
@@ -154,8 +165,11 @@ class Controls:
                 self.save()
             elif code in ALTERNATE:
                 self.act(ALTERNATE[code])
-            elif code in self.keys:
-                self.act(ACTIONS[self.keys.index(code)])
+            else:
+                for i, action in enumerate(ACTIONS):
+                    if code in self.keys_for(i):
+                        self.act(action)
+                        break
         elif e.type == pg.JOYBUTTONDOWN:
             if self.waiting and self.page == "buttons":
                 self.assign(self.buttons, e.button)
@@ -164,7 +178,7 @@ class Controls:
 
     def movement(self):
         held = pg.key.get_pressed()
-        dirs = [held[key] for key in self.keys[:4]]
+        dirs = [any(held[key] for key in self.keys_for(i)) for i in range(4)]
         ax, ay = 0, 0
         for pad in self.devices.values():
             if pad.get_numhats():

@@ -468,7 +468,10 @@ class Screen:
             y = 42 + 22 * i
             if ctrl.page in ("keys", "buttons") and i < 7:
                 self.text(label, 96, y, color)
-                key = pg.key.name(ctrl.keys[i]) if ctrl.page == "keys" else f"Button {ctrl.buttons[i]}"
+                if ctrl.page == "keys":
+                    key = " / ".join(pg.key.name(k).upper() for k in ctrl.keys_for(i))
+                else:
+                    key = f"Button {ctrl.buttons[i]}"
                 self.text("..." if ctrl.waiting and i == ctrl.cursor else key, 229, y, color)
             else:
                 self.text(label, 200, y, color, True)

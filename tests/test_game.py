@@ -1,6 +1,8 @@
 import unittest
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pygame as pg
 
@@ -109,6 +111,54 @@ class ControlsTest(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "save.json"
+
+    def movement(self, controls, *keys):
+        pressed = defaultdict(bool, dict.fromkeys(keys, True))
+        with patch.object(pg.key, "get_pressed", return_value=pressed):
+            return controls.movement()
+
+    def test_wasd_and_arrows(self):
+        controls = Controls(Game(self.path))
+        controls.devices.clear()
+        for key, arrow, direction in (
+            (pg.K_w, pg.K_UP, (0, -1, False)),
+            (pg.K_s, pg.K_DOWN, (0, 1, False)),
+            (pg.K_a, pg.K_LEFT, (-1, 0, False)),
+            (pg.K_d, pg.K_RIGHT, (1, 0, False)),
+        ):
+            for held in ((key,), (arrow,), (key, arrow)):
+                self.assertEqual(self.movement(controls, *held), direction)
+        self.assertEqual(self.movement(controls, pg.K_w, pg.K_d, pg.K_LSHIFT), (1, -1, True))
+        self.assertEqual(self.movement(controls, pg.K_a, pg.K_RIGHT), (0, 0, False))
+
+    def test_wasd_menu_and_scancode(self):
+        game = Game(self.path)
+        controls = Controls(game)
+        game.back()
+        game.battle.switch("menu")
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_d, unicode="ｄ"))
+        self.assertEqual(game.battle.command, 1)
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_UNKNOWN, scancode=pg.KSCAN_A))
+        self.assertEqual(game.battle.command, 0)
+        controls.open("pause")
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_s))
+        self.assertEqual(controls.cursor, 1)
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_w))
+        self.assertEqual(controls.cursor, 0)
+
+    def test_custom_binding_overrides_wasd(self):
+        controls = Controls(Game(self.path))
+        controls.open("keys")
+        controls.cursor = 4
+        controls.act("ok")
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_w))
+        game = Game(self.path)
+        controls = Controls(game)
+        controls.devices.clear()
+        self.assertEqual(self.movement(controls, pg.K_w), (0, 0, False))
+        self.assertEqual(self.movement(controls, pg.K_UP), (0, -1, False))
+        controls.event(pg.event.Event(pg.KEYDOWN, key=pg.K_w))
+        self.assertEqual(game.opening_time, game.opening[1][0])
 
     def test_confirm_uses_key_not_text(self):
         for key, text in [(pg.K_z, "z"), (pg.K_z, "ｚ"), (pg.K_UNKNOWN, "")]:
