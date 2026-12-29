@@ -155,13 +155,61 @@ class BattleTest(unittest.TestCase):
 
     def test_commands(self):
         game = self.after_opening()
-        self.assertEqual(game.options, ("攻撃", "道具"))
-        for mode in ("aim", "eat", "aim"):
+        self.assertEqual(game.options, ("たたかう", "こうどう", "アイテム", "みのがす"))
+        for mode in ("aim", "act", "eat", "mercy", "aim"):
             game.confirm()
             self.assertEqual(game.mode, mode)
             game.back()
             self.assertEqual(game.mode, "menu")
             game.move(1)
+
+    def test_mercy_continues_battle(self):
+        g = self.after_opening()
+        g.move(-1)
+        g.confirm()
+        g.move(1)
+        g.confirm()
+        self.assertEqual(g.mode, "menu")
+        g.confirm()
+        g.confirm()
+        self.assertEqual(g.mode, "result")
+        g.confirm()
+        self.assertEqual((g.mode, g.wave.name), ("dodge", "交差"))
+        self.assertEqual((g.ending, g.enemy_hp, g.turn), ("", ENEMY_HP, 1))
+        for _ in range(110):
+            g.step()
+        self.assertLess(g.hp, MAX_HP)
+
+    def test_check_and_guard(self):
+        g = self.after_opening()
+        g.move(1)
+        g.confirm()
+        g.confirm()
+        self.assertEqual((g.mode, g.next_attack), ("check", "交差"))
+        g.back()
+        self.assertEqual((g.mode, g.turn), ("act", 1))
+        g.move(1)
+        g.confirm()
+        g.confirm()
+        self.assertTrue(g.guarding)
+        g.wave.beams.append(Beam(-7, 72, 72, 72, 12, 0))
+        g.step()
+        self.assertFalse(g.guarding)
+        self.assertEqual((g.hp, g.pending), (MAX_HP, 0))
+        for _ in range(11):
+            g.step()
+        self.assertEqual(g.pending, 1)
+
+    def test_unused_guard_expires(self):
+        g = self.after_opening()
+        g.move(1)
+        g.confirm()
+        g.move(1)
+        g.confirm()
+        g.confirm()
+        g.wave.elapsed = g.wave.duration - STEP / 2
+        g.step()
+        self.assertFalse(g.guarding)
 
     def test_finale_can_be_lost(self):
         game = self.after_opening()
@@ -216,7 +264,7 @@ class BattleTest(unittest.TestCase):
 
     def test_heal(self):
         g = self.after_opening()
-        g.command = 1
+        g.command = 2
         g.confirm()
         g.confirm()
         self.assertEqual(g.items, [1, 1])

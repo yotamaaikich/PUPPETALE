@@ -7,7 +7,8 @@ ENEMY = "不気味な人形"
 ENEMY_HP = 96
 ATTACKS = ("先制", "交差", "解", "連弾", "糸車", "巻き戻し", "青い糸", "大口径", "縫い針")
 FOOD = (("あめ玉", 8), ("炭酸水", 14))
-COMMANDS = ("攻撃", "道具")
+COMMANDS = ("たたかう", "こうどう", "アイテム", "みのがす")
+COMMAND_MODES = ("aim", "act", "eat", "mercy")
 
 
 class Battle:
@@ -22,6 +23,7 @@ class Battle:
         self.time = 0
         self.wave = Wave("先制")
         self.pending = 0
+        self.guarding = False
         self.drain_time = 0
         self.since_hit = 1.0
         self.damage = 0
@@ -37,6 +39,10 @@ class Battle:
 
     @property
     def options(self):
+        if self.mode == "act":
+            return ("しらべる", "ぼうぎょ")
+        if self.mode == "mercy":
+            return ("みのがす", "もどる")
         if self.mode == "eat":
             return tuple(f"{name} ×{self.items[i]}" for i, (name, _) in enumerate(FOOD))
         if self.mode == "end":
@@ -56,26 +62,32 @@ class Battle:
     def move(self, direction):
         if self.mode == "menu":
             self.command = (self.command + direction) % len(COMMANDS)
-        elif self.mode in ("eat", "end"):
+        elif self.mode in ("act", "eat", "mercy", "end"):
             self.cursor = (self.cursor + direction) % len(self.options)
         else:
             return
         self.sounds.append("move")
 
     def back(self):
-        if self.mode in ("eat", "aim"):
+        if self.mode == "check":
+            self.switch("act")
+            self.sounds.append("move")
+        elif self.mode in COMMAND_MODES:
             self.switch("menu")
             self.sounds.append("move")
 
-    def show_result(self, text, face=0):
-        self.result = text
-        self.face = face
+    @property
+    def next_attack(self):
         # 長引いたら連弾以降の攻撃を繰り返す。
         index = self.turn
         if index >= len(ATTACKS):
             index = 3 + (index - 3) % (len(ATTACKS) - 3)
-        name = ATTACKS[index] if self.enemy_hp else "最後の糸"
-        self.wave = Wave(name, self.phase)
+        return ATTACKS[index] if self.enemy_hp else "最後の糸"
+
+    def show_result(self, text, face=0):
+        self.result = text
+        self.face = face
+        self.wave = Wave(self.next_attack, self.phase)
         self.switch("result")
 
     def finish(self, result, face):
@@ -118,7 +130,20 @@ class Battle:
             return
         self.sounds.append("select")
         if self.mode == "menu":
-            self.switch("aim" if self.command == 0 else "eat")
+            self.switch(COMMAND_MODES[self.command])
+        elif self.mode == "act":
+            if self.cursor == 0:
+                self.switch("check")
+            else:
+                self.guarding = True
+                self.show_result("ぼうぎょ　ダメージを１減らす")
+        elif self.mode == "check":
+            self.switch("act")
+        elif self.mode == "mercy":
+            if self.cursor:
+                self.switch("menu")
+            else:
+                self.show_result("人形は攻撃をやめない")
         elif self.mode == "eat":
             self.eat()
         elif self.mode == "aim":
@@ -142,7 +167,10 @@ class Battle:
         hit = self.wave.step(dx, dy, slow)
         self.sounds.extend(self.wave.sounds)
         self.wave.sounds.clear()
-        if hit:
+        if hit and self.guarding:
+            self.guarding = False
+            self.sounds.append("chime")
+        elif hit:
             if self.wave.contact == 1:
                 self.hp -= 1
                 self.sounds.append("hurt")
@@ -158,6 +186,7 @@ class Battle:
                 return
         if round(self.wave.elapsed / STEP) >= round(self.wave.duration / STEP):
             self.turn += 1
+            self.guarding = False
             if self.wave.finale:
                 self.finish("勝利", 2)
                 return

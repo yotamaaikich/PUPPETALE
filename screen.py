@@ -38,19 +38,49 @@ ICONS = (
         "#............",
     ),
     (
-        "....#####....",
-        "....#####....",
-        ".....#.#.....",
-        ".....#.#.....",
+        "....#........",
+        ".....##......",
+        ".......##....",
+        "....#....#...",
+        ".....##...#..",
+        ".##....#..#..",
+        ".###...#..#..",
+        ".##....#..#..",
+        ".....##...#..",
+        "....#....#...",
+        ".......##....",
+        ".....##......",
+        "....#........",
+    ),
+    (
+        ".......##....",
+        "......#......",
+        "..###.#.###..",
+        ".###########.",
+        "#############",
+        "#############",
+        "###########..",
+        "###########..",
+        ".############",
+        ".###########.",
+        "..#########..",
         "...###.###...",
+        ".............",
+    ),
+    (
+        "##.........##",
+        ".##.......##.",
+        "..##.....##..",
+        "...##...##...",
+        "....##.##....",
+        ".....###.....",
+        "......#......",
+        ".....###.....",
+        "....##.##....",
+        "...##...##...",
         "..##.....##..",
         ".##.......##.",
-        ".#..####...#.",
-        ".#.#########.",
-        ".#.#########.",
-        "..#########..",
-        "...#######...",
-        ".............",
+        "##.........##",
     ),
 )
 
@@ -60,6 +90,7 @@ class Screen:
         self.keys = ("Z", "X", "C")
         self.canvas = pg.Surface(SIZE)
         self.font = pg.font.Font(assets / "DotGothic16-Regular.ttf", 16)
+        self.command_font = pg.font.Font(assets / "DotGothic16-Regular.ttf", 14)
         sheet = pg.image.load(assets / "plush.png").convert_alpha()
         self.plush = {}
         for row, animal in enumerate(("rabbit", "owl", "bear")):
@@ -114,7 +145,7 @@ class Screen:
 
     def portrait(self, g, t):
         face = g.face
-        if g.mode in ("aim", "eat"):
+        if g.mode in ("aim", "eat", "act", "check", "mercy"):
             face = 1
         elif g.mode == "dodge":
             face = 3 if g.wave.next_spawn - g.time < 0.2 else 0
@@ -160,21 +191,21 @@ class Screen:
 
     def commands(self, g):
         for i, label in enumerate(COMMANDS):
-            x, y = 98 + i * 122, 222
+            x, y = round(18 + i * 280 / 3), 222
             on = i == g.command
             ink = YELLOW if on else ORANGE
-            self.box(x, y, 82, 31, ink, 2)
+            self.box(x, y, 84, 31, ink, 2)
             if on:
-                self.star(x + 19, y + 15, 7, BLUE)
+                self.heart(x + 12, y + 15, BLUE)
             else:
                 for row, pattern in enumerate(ICONS[i]):
                     for col, pixel in enumerate(pattern):
                         if pixel == "#":
-                            self.canvas.set_at((x + 13 + col, y + 9 + row), ink)
-            for n, letter in enumerate(label):
-                left = x + 34 + n * 18
-                self.text(letter, left, y + 8, ink)
-                self.text(letter, left + 1, y + 8, ink)
+                            self.canvas.set_at((x + 6 + col, y + 9 + row), ink)
+            title = self.command_font.render(label, False, ink)
+            top = y + 15 - title.get_height() // 2
+            self.canvas.blit(title, (x + 21, top))
+            self.canvas.blit(title, (x + 22, top))
 
     def options(self, g, y):
         stride = 354 / len(g.options)
@@ -183,7 +214,7 @@ class Screen:
             color = WHITE
             if i == g.cursor:
                 color = YELLOW
-                self.star(x - self.font.size(label)[0] // 2 - 10, y + 8, 6, BLUE)
+                self.heart(x - self.font.size(label)[0] // 2 - 12, y + 8, BLUE)
             self.text(label, x, y, color, True)
 
     def panel(self, g):
@@ -194,7 +225,13 @@ class Screen:
             self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 162, WHITE, True)
             self.options(g, 209)
             return
-        if g.mode == "eat":
+        if g.mode in ("act", "mercy"):
+            self.text(f"* {ENEMY}", 32, 140)
+            self.options(g, 165)
+        elif g.mode == "check":
+            self.text(f"* {ENEMY}　HP {g.enemy_hp} / {ENEMY_HP}", 32, 140)
+            self.text(f"次の攻撃　{g.next_attack}", 48, 164)
+        elif g.mode == "eat":
             hint = f"HP +{FOOD[g.cursor][1]}"
             if g.items[g.cursor] == 0:
                 hint = "残り 0"
@@ -217,10 +254,10 @@ class Screen:
             else:
                 self.text(f"次の攻撃　{g.wave.name}", 32, 164, GRAY)
         else:
-            self.text(ENEMY, 32, 141)
-            self.text(f"HP  {g.enemy_hp:02} / {ENEMY_HP}", 263, 141)
-            self.box(32, 168, 336, 9, DARK, 0)
-            self.box(32, 168, 336 * g.enemy_hp // ENEMY_HP, 9, RED, 0)
+            self.text(f"* {ENEMY}", 32, 141)
+            self.box(48, 167, 96, 7, DARK, 0)
+            self.box(48, 167, 96 * g.enemy_hp // ENEMY_HP, 7, RED, 0)
+            self.text(f"HP  {g.enemy_hp:02} / {ENEMY_HP}", 155, 162)
         self.status(g, 199)
         self.commands(g)
 
