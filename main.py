@@ -10,6 +10,7 @@ from game import Game, save_path
 from screen import SIZE, Screen
 
 ASSETS = Path(__file__).with_name("assets")
+EFFECT_LEVELS = {"charge": 260, "jump": 600, "beam": 650}
 
 
 class Audio:
@@ -34,11 +35,11 @@ class Audio:
             # 短い矩形波を徐々に減衰させる
             samples = array("h")
             rate, _, channels = pg.mixer.get_init()
+            level = EFFECT_LEVELS.get(name, 1900)
             phase = 0
             count = int(rate * length)
             for i in range(count):
                 phase += (freq + (end - freq) * i / count) / rate
-                level = 600 if name in ("charge", "jump") else 1400 if name == "beam" else 1900
                 tone = 1 if sin(tau * phase) > 0 else -1
                 if name == "beam":
                     tone = sin(tau * phase) + 0.65 * sin(tau * phase * 0.49)
