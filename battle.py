@@ -5,7 +5,7 @@ from attacks import STEP, Wave
 MAX_HP = 20
 ENEMY = "不気味な人形"
 ENEMY_HP = 96
-ATTACKS = ("先制", "交差", "解", "連弾", "糸車", "巻き戻し", "青い糸", "大口径", "縫い針")
+ATTACKS = ("先制", "交差", "糸キリ", "連弾", "糸車", "巻き戻し", "青い糸", "大口径", "縫い針")
 FOOD = (("あめ玉", 8), ("炭酸水", 14))
 COMMANDS = ("たたかう", "こうどう", "アイテム", "みのがす")
 COMMAND_MODES = ("aim", "act", "eat", "mercy")
@@ -24,6 +24,7 @@ class Battle:
         self.wave = Wave("先制")
         self.pending = 0
         self.guarding = False
+        self.guard_hits = 0
         self.drain_time = 0
         self.since_hit = 1.0
         self.damage = 0
@@ -84,6 +85,14 @@ class Battle:
             index = 3 + (index - 3) % (len(ATTACKS) - 3)
         return ATTACKS[index] if self.enemy_hp else "最後の糸"
 
+    @property
+    def result_duration(self):
+        if self.wave.finale:
+            return 1.5
+        if self.command == 0 and self.damage == 0:
+            return 1.0
+        return 0.8
+
     def show_result(self, text, face=0):
         self.result = text
         self.face = face
@@ -103,7 +112,7 @@ class Battle:
         if not self.dodged:
             self.dodged = True
             self.damage = 0
-            self.show_result("攻撃をかわされた", 1)
+            self.show_result("人形が攻撃をかわした", 1)
             return
         accuracy = 1 - abs(2 * self.marker - 1)
         self.damage = 4 + round(11 * accuracy)
@@ -136,7 +145,8 @@ class Battle:
                 self.switch("check")
             else:
                 self.guarding = True
-                self.show_result("ぼうぎょ　ダメージを１減らす")
+                self.guard_hits = 0
+                self.show_result("ぼうぎょ　ダメージ半減")
         elif self.mode == "check":
             self.switch("act")
         elif self.mode == "mercy":
@@ -162,15 +172,21 @@ class Battle:
                 self.pending -= 1
                 self.hp -= 1
                 self.drain_time = 0
+        if self.mode == "result" and round(self.time / STEP) >= round(self.result_duration / STEP):
+            self.switch("dodge")
+            return
         if self.mode != "dodge":
             return
         hit = self.wave.step(dx, dy, slow)
         self.sounds.extend(self.wave.sounds)
         self.wave.sounds.clear()
         if hit and self.guarding:
-            self.guarding = False
-            self.sounds.append("chime")
-        elif hit:
+            # 連続ダメージも含め、1、3、5…回目を防ぐ。
+            self.guard_hits += 1
+            if self.guard_hits == 1:
+                self.sounds.append("chime")
+            hit = self.guard_hits % 2 == 0
+        if hit:
             if self.wave.contact == 1:
                 self.hp -= 1
                 self.sounds.append("hurt")

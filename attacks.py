@@ -88,17 +88,17 @@ class Wave:
         self.name = name
         self.phase = phase
         self.finale = name == "最後の糸"
-        self.shifting = name == "解"
+        self.shifting = name == "糸キリ"
         self.duration = FINAL_DURATION if self.finale else DURATION
         self.attack = {
-            "先制": self.opening, "縫い針": self.stitches, "解": self.crossing,
+            "先制": self.opening, "縫い針": self.stitches, "糸キリ": self.crossing,
             "連弾": self.volley, "糸車": self.wheel,
             "交差": self.cross, "大口径": self.heavy,
             "巻き戻し": self.rewind, "青い糸": self.thread, "最後の糸": self.last_string,
         }[name]
         self.width, self.height = (218, 100) if self.shifting else (WIDTH, HEIGHT)
         self.in_ring = False
-        self.center_x = 206
+        self.center_x = 200
         if self.shifting:
             self.duration = SHIFT_DURATION
         self.x, self.y = self.width / 2, self.height / 2
@@ -107,7 +107,7 @@ class Wave:
         self.jump_held = False
         self.buffer = 0
         self.grounded = False
-        if self.finale or name in ("先制", "解", "縫い針"):
+        if self.finale or name in ("先制", "糸キリ", "縫い針"):
             self.pull(0, 1)
         self.beams = []
         self.needles = []
@@ -131,8 +131,7 @@ class Wave:
 
     @property
     def origin(self):
-        cy = 134 if self.in_ring else 119
-        return self.center_x - self.width // 2, cy - self.height // 2
+        return self.center_x - self.width // 2, 185 - self.height // 2
 
     def set_ring(self, enabled):
         # 中心からの距離を保ったまま連弾用の枠に切り替える。
@@ -140,7 +139,6 @@ class Wave:
         side = 96 if enabled else WIDTH
         offset = (side - self.width) / 2
         self.width = self.height = side
-        self.center_x = 200 if enabled else 206
         self.x = min(side - 4, max(4, self.x + offset))
         self.y = min(side - 4, max(4, self.y + offset))
         self.trail.clear()
@@ -156,7 +154,7 @@ class Wave:
         expand = ease(5.64, 6.20)
         self.width = 218 - 2 * round(67 * (shrink - expand))
         self.height = 100 - 2 * round(8 * (shrink - expand))
-        self.center_x = 206 + round(-42 * shrink + 84 * slide - 42 * expand)
+        self.center_x = 200 + round(-42 * shrink + 84 * slide - 42 * expand)
         # 空中のハートは画面上の位置を保ち、動く壁が追いついたときだけ押す。
         ox, oy = self.origin
         if (left, top) != (ox, oy):
@@ -316,7 +314,7 @@ class Wave:
         # 砲口を円周に沿って一つずつ出す。直前の光線が残るうちに次を撃つ。
         angle = i * pi / 10 * (1 if reverse else -1)
         cx, cy = self.width / 2, self.height / 2
-        sx, sy = cx - 96 * cos(angle), cy - 96 * sin(angle)
+        sx, sy = cx - 82 * cos(angle), cy - 82 * sin(angle)
         delay = 0.46 if reverse else 0.53
         self.aim(sx, sy, cx, cy, 10, delay, 0.55, radial=True)
         return max(0.12, 0.185 - 0.002 * i)

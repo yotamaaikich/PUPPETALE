@@ -1,4 +1,4 @@
-"""400 × 280 の画面に描き、最後に main 側でウィンドウに合わせて拡大する。"""
+"""ドット単位で描き、最後に main 側でウィンドウに合わせて拡大する。"""
 
 from math import atan2, degrees, pi, sin
 
@@ -8,7 +8,7 @@ from attacks import FINAL_DURATION
 from battle import COMMANDS, ENEMY, ENEMY_HP, FOOD, MAX_HP
 from game import KANA
 
-SIZE = (400, 280)
+SIZE = (400, 320)
 BLACK = "#000000"
 WHITE = "#ffffff"
 GRAY = "#aaaaaa"
@@ -101,6 +101,8 @@ class Screen:
                 self.plush[animal, pose] = sprite
         self.puppet = pg.image.load(assets / "puppet.png").convert_alpha()
         self.small = {}
+        self.zoom = 0.0
+        self.last_time = None
 
     def text(self, message, x, y, color=WHITE, center=False):
         for row, line in enumerate(message.split("\n")):
@@ -140,7 +142,11 @@ class Screen:
             for offset in ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)):
                 mask.draw(outline, offset)
             cutout = mask.to_surface(setsurface=sprite, unsetcolor=(0, 0, 0, 0))
-            self.small[key] = pg.transform.scale(cutout, (72, 69))
+            # 縮小で細い糸や目が欠けないようにしてから明暗を強める。
+            small = pg.transform.smoothscale(cutout, (72, 69))
+            small.fill((48, 48, 48), special_flags=pg.BLEND_RGB_SUB)
+            small.blit(small.copy(), (0, 0), special_flags=pg.BLEND_RGB_ADD)
+            self.small[key] = small
         return self.small[key]
 
     def portrait(self, g, t):
@@ -149,35 +155,45 @@ class Screen:
             face = 1
         elif g.mode == "dodge":
             face = 3 if g.wave.next_spawn - g.time < 0.2 else 0
-        hit = g.command == 0 and g.mode == "result" and g.time < 0.36
+        attack = g.command == 0 and g.mode == "result"
         center = 200
-        if hit:
-            if g.damage:
+        if attack:
+            if g.damage and g.time < 0.36:
                 center += round(6 * sin(g.time * 86) * (1 - g.time / 0.36))
-            else:
-                center -= round(49 * sin(pi * g.time / 0.36))
+            elif not g.damage:
+                # 斬撃の直前に避け、刃が通り過ぎるまで元の位置を空ける。
+                dodge = max(0, min(1, g.time / 0.13, (0.67 - g.time) / 0.24))
+                center += round(85 * sin(pi * dodge / 2))
         frame = int(t * (9 + g.phase * 2)) % 16
         row = 12 if g.wave.finale else face + 4 * min(g.phase, 2)
         sprite = self.puppet.subsurface(frame * 128, row * 122, 128, 122)
+        # 十字棒を上端に固定し、回避とコマンドの切り替え時だけ拡大率を変える。
+        delta = 1 if self.last_time is None else max(0, t - self.last_time) / 0.16
+        self.last_time = t
+        shrink = g.mode == "dodge" or (g.mode == "result" and g.result_duration - g.time <= 0.16)
+        self.zoom = max(0, self.zoom - delta) if shrink else min(1, self.zoom + delta)
         if g.mode == "dodge":
-            if g.wave.in_ring:
-                sprite = self.small_portrait(frame, row, sprite)
-                pos = (200, 46)
-            else:
-                pos = (46 if g.wave.shifting else 49, 118)
-        else:
-            pos = (center, 64)
-        self.canvas.blit(sprite, sprite.get_rect(center=pos))
+            self.zoom = min(self.zoom, 0.6)
+        if self.zoom == 0:
+            sprite = self.small_portrait(frame, row, sprite)
+        elif self.zoom < 1:
+            size = (72 + round(56 * self.zoom), 69 + round(53 * self.zoom))
+            sprite = pg.transform.smoothscale(sprite, size)
+        self.canvas.blit(sprite, sprite.get_rect(midtop=(center, 4)))
         if g.mode != "dodge" and getattr(self, "player", ""):
             self.text(self.player, 20, 107, GRAY)
-        if hit and g.time < 0.23:
-            pg.draw.line(self.canvas, WHITE, (177, 109), (220, 53), 2)
+        if attack:
+            age = g.time if g.damage else g.time - 0.12
+            if 0 <= age < 0.23:
+                reach = min(1, age / 0.08)
+                tip = round(231 - 61 * reach), round(30 + 85 * reach)
+                pg.draw.line(self.canvas, WHITE, (231, 30), tip, 3 if age < 0.16 else 1)
         if g.mode in ("aim", "result") and g.command == 0:
             self.text(ENEMY, 17, 42)
             self.box(17, 65, 69, 5, DARK, 0)
             self.box(17, 65, round(69 * g.enemy_hp / ENEMY_HP), 5, RED, 0)
-            if g.mode == "result":
-                self.text(f"-{g.damage}" if g.damage else "MISS", 52, 76, RED, True)
+            if attack and g.damage:
+                self.text(f"-{g.damage}", 52, 76, RED, True)
 
     def status(self, g, y):
         self.text("HP", 21, y)
@@ -191,7 +207,7 @@ class Screen:
 
     def commands(self, g):
         for i, label in enumerate(COMMANDS):
-            x, y = round(18 + i * 280 / 3), 222
+            x, y = round(18 + i * 280 / 3), 259
             on = i == g.command
             ink = YELLOW if on else ORANGE
             self.box(x, y, 84, 31, ink, 2)
@@ -218,47 +234,44 @@ class Screen:
             self.text(label, x, y, color, True)
 
     def panel(self, g):
-        self.box(18, 130, 364, 62)
+        self.box(18, 151, 364, 68)
         if g.mode == "end":
-            self.text(g.ending, 200, 140, YELLOW if g.hp else RED, True)
+            self.text(g.ending, 200, 163, YELLOW if g.hp else RED, True)
             turns = g.turn + int(g.ending == "敗北")
-            self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 162, WHITE, True)
-            self.options(g, 209)
+            self.text(f"{turns} ターン    HP {g.hp}/{MAX_HP}", 200, 188, WHITE, True)
+            self.options(g, 243)
             return
         if g.mode in ("act", "mercy"):
-            self.text(f"* {ENEMY}", 32, 140)
-            self.options(g, 165)
+            self.text(f"* {ENEMY}", 32, 163)
+            self.options(g, 189)
         elif g.mode == "check":
-            self.text(f"* {ENEMY}　HP {g.enemy_hp} / {ENEMY_HP}", 32, 140)
-            self.text(f"次の攻撃　{g.next_attack}", 48, 164)
+            self.text(f"* {ENEMY}　HP {g.enemy_hp} / {ENEMY_HP}", 32, 163)
+            self.text(f"次の攻撃　{g.next_attack}", 48, 189)
         elif g.mode == "eat":
             hint = f"HP +{FOOD[g.cursor][1]}"
             if g.items[g.cursor] == 0:
                 hint = "残り 0"
             elif g.hp == MAX_HP:
                 hint = "HP最大"
-            self.text(hint, 32, 140)
-            self.options(g, 165)
+            self.text(hint, 32, 163)
+            self.options(g, 189)
         elif g.mode == "aim":
-            self.text(f"中央に合わせて {self.keys[0]} で止める", 200, 138, WHITE, True)
+            self.text(f"中央に合わせて {self.keys[0]} で止める", 200, 161, WHITE, True)
             for half_width, color in ((155, DARK), (102, GRAY), (46, WHITE), (13, YELLOW)):
-                self.box(200 - half_width, 165, half_width * 2, 14, color, 0)
-            self.box(199, 165, 2, 14, BLACK, 0)
+                self.box(200 - half_width, 188, half_width * 2, 14, color, 0)
+            self.box(199, 188, 2, 14, BLACK, 0)
             marker = round(45 + g.marker * 310)
-            self.box(marker - 3, 159, 7, 26, BLACK, 0)
-            self.box(marker - 1, 159, 3, 26, BLUE, 0)
+            self.box(marker - 3, 182, 7, 26, BLACK, 0)
+            self.box(marker - 1, 182, 3, 26, BLUE, 0)
         elif g.mode == "result":
-            self.text(g.result, 32, 141)
+            self.text(g.result, 32, 163)
             if g.wave.finale:
-                self.text(f"{g.wave.name}　{FINAL_DURATION:.0f}秒", 32, 164, YELLOW)
+                self.text(f"{g.wave.name}　{FINAL_DURATION:.0f}秒", 32, 189, YELLOW)
             else:
-                self.text(f"次の攻撃　{g.wave.name}", 32, 164, GRAY)
+                self.text(f"次の攻撃　{g.wave.name}", 32, 189, GRAY)
         else:
-            self.text(f"* {ENEMY}", 32, 141)
-            self.box(48, 167, 96, 7, DARK, 0)
-            self.box(48, 167, 96 * g.enemy_hp // ENEMY_HP, 7, RED, 0)
-            self.text(f"HP  {g.enemy_hp:02} / {ENEMY_HP}", 155, 162)
-        self.status(g, 199)
+            self.text(f"* {ENEMY}", 32, 176)
+        self.status(g, 230)
         self.commands(g)
 
     def beam(self, b, x, y, width, height):
@@ -272,7 +285,7 @@ class Screen:
         color = THREAD if b.sweep else WHITE
         if b.active:
             r = b.radius
-            clip = (0, 0, 400, 252) if b.radial else (x - 7, y - 7, width + 14, height + 14)
+            clip = (0, 0, 400, 296) if b.radial else (x - 7, y - 7, width + 14, height + 14)
             self.canvas.set_clip(clip)
             start, end = (-82, 334) if b.radial else (0, 230)
             pg.draw.polygon(
@@ -360,13 +373,13 @@ class Screen:
         x, y = wave.origin
         for b in sorted(wave.beams, key=lambda beam: beam.active):
             self.beam(b, x, y, w, h)
-        self.box(x - 3, y - 3, w + 6, h + 6, RED if wave.contact else WHITE, 2)
-        if not wave.in_ring:
-            self.portrait(g, t)
+        border = RED if wave.contact else WHITE
+        if g.guarding:
+            border = RED if g.since_hit < 0.1 else THREAD
+        self.box(x - 3, y - 3, w + 6, h + 6, border, 2)
         for b in wave.beams:
             self.muzzle(b, x, y)
-        if wave.in_ring:
-            self.portrait(g, t)
+        self.portrait(g, t)
         self.canvas.set_clip((x, y, w, h))
         pulled = wave.gravity != (0, 0)
         for needle in wave.needles:
@@ -406,7 +419,7 @@ class Screen:
                     (sx, sy), (sx - gx * 4 - gy * 5, sy - gy * 4 - gx * 5)
                 ], 2)
         self.heart(px, py, BLUE if pulled else RED)
-        self.status(g, 257 if wave.in_ring else 239)
+        self.status(g, 299)
 
     def choices(self, labels, position, y):
         for i, label in enumerate(labels):
@@ -416,7 +429,7 @@ class Screen:
             self.text(label, x, y, YELLOW if position == i else WHITE, True)
 
     def opening(self, lines, elapsed):
-        y = 132 - (len(lines) - 1) * 15 - 9
+        y = SIZE[1] // 2 - (len(lines) - 1) * 15 - 17
         for i, (start, line) in enumerate(lines):
             if elapsed < start:
                 break
@@ -431,12 +444,12 @@ class Screen:
     def name_input(self, game):
         ok, back, menu = self.keys
         if game.mode == "name":
-            self.text("プレイヤーの名前", 200, 8, WHITE, True)
-            self.text(game.name or "＿", 200, 33, YELLOW, True)
+            self.text("プレイヤーの名前", 200, 28, WHITE, True)
+            self.text(game.name or "＿", 200, 53, YELLOW, True)
             for row, line in enumerate(game.grid):
                 for col, letter in enumerate(line):
                     on = (game.row, game.col) == (row, col)
-                    x, y = 56 + col * 32, 61 + row * 20
+                    x, y = 56 + col * 32, 81 + row * 20
                     if on:
                         self.box(x - 10, y - 2, 20, 20, YELLOW, 0)
                     self.text(letter, x, y, BLACK if on else WHITE, True)
@@ -445,15 +458,15 @@ class Screen:
                 self.text(
                     label,
                     86 + i * 114,
-                    65 + row * 20,
+                    85 + row * 20,
                     YELLOW if game.row == row and game.col == i else WHITE,
                     True,
                 )
-            self.text(f"上で決定欄へ   {ok} 選択   {back} 削除   {menu} 設定", 200, 255, GRAY, True)
+            self.text(f"上で決定欄へ   {ok} 選択   {back} 削除   {menu} 設定", 200, 275, GRAY, True)
         elif game.mode == "check":
-            self.text(game.name, 200, 71, YELLOW, True)
-            self.text("この名前で 戦闘を始めますか？", 200, 118, WHITE, True)
-            self.choices(("はい", "いいえ"), game.cursor, 181)
+            self.text(game.name, 200, 91, YELLOW, True)
+            self.text("この名前で 戦闘を始めますか？", 200, 138, WHITE, True)
+            self.choices(("はい", "いいえ"), game.cursor, 201)
 
     def settings(self, ctrl):
         name = {
@@ -462,10 +475,10 @@ class Screen:
             "buttons": "パッド設定",
             "reset": "戦闘をやり直しますか？",
         }
-        self.text(name[ctrl.page], 200, 13, YELLOW, True)
+        self.text(name[ctrl.page], 200, 33, YELLOW, True)
         for i, label in enumerate(ctrl.rows):
             color = YELLOW if ctrl.cursor == i else WHITE
-            y = 42 + 22 * i
+            y = 62 + 22 * i
             if ctrl.page in ("keys", "buttons") and i < 7:
                 self.text(label, 96, y, color)
                 if ctrl.page == "keys":
@@ -482,7 +495,7 @@ class Screen:
             help_text = "F4  全画面   Esc  長押しで終了"
         elif ctrl.page == "reset":
             help_text = "HPと道具を 元に戻します"
-        self.text(help_text, 200, 253, GRAY, True)
+        self.text(help_text, 200, 273, GRAY, True)
 
     def draw(self, g, t):
         self.canvas.fill(BLACK)
@@ -512,10 +525,10 @@ class Screen:
         else:
             self.name_input(game)
         if game.error:
-            self.box(0, 253, 400, 27, BLACK, 0)
-            self.text("記録を保存できませんでした", 200, 256, RED, True)
+            self.box(0, 293, 400, 27, BLACK, 0)
+            self.text("記録を保存できませんでした", 200, 296, RED, True)
         if exit_time:
-            self.box(0, 251, 400, 29, BLACK, 0)
-            self.text("終了します", 200, 254, WHITE, True)
-            self.box(0, 275, int(400 * exit_time), 3, YELLOW, 0)
+            self.box(0, 291, 400, 29, BLACK, 0)
+            self.text("終了します", 200, 294, WHITE, True)
+            self.box(0, 315, int(400 * exit_time), 3, YELLOW, 0)
         return self.canvas

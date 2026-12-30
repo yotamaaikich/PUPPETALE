@@ -1,5 +1,6 @@
 import unittest
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -230,6 +231,32 @@ class BattleTest(unittest.TestCase):
             g.step()
         self.assertLess(g.hp, MAX_HP)
 
+    def test_result_advances_without_confirm(self):
+        for command, seconds in ((0, 1), (1, 0.8), (2, 0.8), (3, 0.8)):
+            g = self.after_opening()
+            g.hp = 12
+            g.move(command)
+            g.confirm()
+            if command == 1:
+                g.move(1)
+            g.confirm()
+            for _ in range(round(seconds / STEP) - 1):
+                g.step()
+            self.assertEqual(g.mode, "result")
+            g.step()
+            self.assertEqual((g.mode, g.wave.name, g.wave.elapsed), ("dodge", "交差", 0))
+
+    def test_attack_and_finale_auto_advance(self):
+        for hp, seconds, attack in ((96, 0.8, "交差"), (1, 1.5, "最後の糸")):
+            g = self.after_opening()
+            g.dodged = True
+            g.enemy_hp = hp
+            g.confirm()
+            g.confirm()
+            for _ in range(round(seconds / STEP)):
+                g.step()
+            self.assertEqual((g.mode, g.wave.name, g.wave.elapsed), ("dodge", attack, 0))
+
     def test_check_and_guard(self):
         g = self.after_opening()
         g.move(1)
@@ -243,12 +270,28 @@ class BattleTest(unittest.TestCase):
         g.confirm()
         self.assertTrue(g.guarding)
         g.wave.beams.append(Beam(-7, 72, 72, 72, 12, 0))
+        for frame in range(25):
+            g.step()
+            self.assertTrue(g.guarding)
+            self.assertEqual(g.hp - g.pending, MAX_HP - (frame >= 11))
+        self.assertEqual(g.guard_hits, 3)
+
+    def test_guard_halves_damage_across_separate_hits(self):
+        g = self.after_opening()
+        g.move(1)
+        g.confirm()
+        g.move(1)
+        g.confirm()
+        g.confirm()
+        for hits in range(1, 8):
+            g.wave.beams.append(Beam(-7, 72, 72, 72, 12, 0))
+            g.step()
+            g.wave.beams.clear()
+            g.step()
+            self.assertEqual(g.hp, MAX_HP - hits // 2)
+        g.wave.elapsed = g.wave.duration - STEP
         g.step()
         self.assertFalse(g.guarding)
-        self.assertEqual((g.hp, g.pending), (MAX_HP, 0))
-        for _ in range(11):
-            g.step()
-        self.assertEqual(g.pending, 1)
 
     def test_unused_guard_expires(self):
         g = self.after_opening()
@@ -300,7 +343,7 @@ class BattleTest(unittest.TestCase):
             game.show_result("")
             game.wave.axis(0, 15, 0.6)
             warnings.append(game.wave.beams[0].warning)
-        self.assertTrue(all(a > b for a, b in zip(warnings, warnings[1:])))
+        self.assertTrue(all(a > b for a, b in pairwise(warnings)))
         game.hp = 4
         game.eat()
         self.assertEqual(game.wave.phase, 3)
@@ -385,8 +428,8 @@ class GravityTest(unittest.TestCase):
         self.assertTrue(needle.hits(needle.tip, needle.y, moving=True))
 
     def test_side_attack_does_not_carry_player(self):
-        w = Wave("解")
-        self.assertEqual(w.name, "解")
+        w = Wave("糸キリ")
+        self.assertEqual(w.name, "糸キリ")
         x = w.x
         hits = sum(w.step(0, 0) for _ in range(145))
         self.assertGreater(hits, 0)
@@ -395,7 +438,7 @@ class GravityTest(unittest.TestCase):
 
     def test_moving_arena_and_side_gravity(self):
         for phase in range(4):
-            w = Wave("解", phase)
+            w = Wave("糸キリ", phase)
             start = (w.width, w.height, w.center_x)
             seen = [w.gravity]
             walls = []
@@ -409,8 +452,8 @@ class GravityTest(unittest.TestCase):
                     self.assertEqual(w.x, 4 if w.gravity[0] < 0 else w.width - 4)
                     walls.append((w.width, w.height, w.center_x))
             self.assertEqual(seen, [(0, 1), (-1, 0), (1, 0), (0, 1)])
-            self.assertIn((84, 84, 164), walls)
-            self.assertIn((84, 84, 248), walls)
+            self.assertIn((84, 84, 158), walls)
+            self.assertIn((84, 84, 242), walls)
             self.assertEqual((w.width, w.height, w.center_x), start)
 
     def test_hit_effect_does_not_repeat_for_continuous_damage(self):
